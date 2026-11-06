@@ -21,6 +21,19 @@ offset in metres. Both stages use the same rest-height normalization: Z up,
 facing −Y, hips centred, then ground placement. Transfers require the same
 character proportions and hierarchy; they are not a general retargeter.
 
+## Props
+
+Connect a mesh (Mesh or Bake output) to Motion's **prop-in** handle to put the character on something: a board,
+a bench, a ledge. The prop is laid flat (its thinnest extent up, a keel or fin pointing down, its nose toward the
+character's facing), scaled to **Prop length**, and placed so its deck sits at **Deck height** on a plain grey
+support block, with the nose **Nose ahead of the hips** (empty centres it). *Upside down* and *Nose and tail
+swapped* override the automatic choices. The character's lowest non-arm skin rests on the deck, so hands can hang
+past the sides. The take prompt says the character rests on the prop and that the prop never moves. Later stages
+key and export the character alone.
+
+**First frame only · $0** runs just the reference and prompt stages: the exact two-view first frame and prompt a
+paid run would send, for sign-off before any take.
+
 ## Import existing moves
 
 `pnpm moves:import outputs/moves/example.json` imports local FBX/GLB clips, takes,

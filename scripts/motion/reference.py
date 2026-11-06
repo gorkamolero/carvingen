@@ -37,10 +37,19 @@ for name,(bone,coco) in KEYS.items():
     b=lookup[bone]; info['keypoints'].append({'name':name,'bone':order.index(b),'end':'head','rest':list(b.head_local*s),'coco':coco})
 (out/'rig-info.json').write_text(json.dumps(info,indent=2))
 clause={'feet':'Both soles stay planted on the ground.','hands':'Both palms stay planted on the ground.','body':'The character keeps the pose shown in the first frame; the legs and hips do not move.'}[p['planted']]
-creature={'name':'character','noun':'character','describe':p.get('subjectDescription','a stylised game character, exactly the rendered proportions and painted textures'),'colour_code':'preserve anatomical left and right; the body keeps its own colours','limbs':'limbs','flank':'side','count':'Exactly one character with two arms and two legs in each view, the same character seen twice. No props, no other people, no water, no particles, no held objects. Only the body moves. Plain fixed ground at the floor band. Preserve the first-frame pose and the fixed front and right-flank projections; no yaw rotation. '+clause,'layout':{'W_FRONT':720,'W_SIDE':720,'M_PER_PX':2.2/720,'GROUND_V':615},'feet':['ankle_L','ankle_R'],'contacts':['ankle_L','ankle_R','toe_L','toe_R']}
+prop=p.get('prop')
+scene_clause=('The character rests on the '+p.get('propName','board')+' shown under it, which sits on a plain grey block; the '+p.get('propName','board')+' and the block are fixed and never move, tilt or change. No other props, no other people, no water, no particles, no held objects.') if prop else 'No props, no other people, no water, no particles, no held objects.'
+creature={'name':'character','noun':'character','describe':p.get('subjectDescription','a stylised game character, exactly the rendered proportions and painted textures'),'colour_code':'preserve anatomical left and right; the body keeps its own colours','limbs':'limbs','flank':'side','count':'Exactly one character with two arms and two legs in each view, the same character seen twice. '+scene_clause+' Only the body moves. Plain fixed ground at the floor band. Preserve the first-frame pose and the fixed front and right-flank projections; no yaw rotation. '+clause,'layout':{'W_FRONT':720,'W_SIDE':720,'M_PER_PX':2.2/720,'GROUND_V':615},'feet':['ankle_L','ankle_R'],'contacts':['ankle_L','ankle_R','toe_L','toe_R']}
 (out/'creature.json').write_text(json.dumps(creature,indent=2))
 studio(); bpy.ops.wm.save_as_mainfile(filepath=str(out/'rig.blend'))
 if p.get('pose'): apply_pose(arm, json.loads(Path(p['pose']).read_text()))
 else: pose(arm,p['firstPose'])
+placed=None
+if prop:
+    # Added after rig.blend is saved, so later stages key and export the character alone.
+    from props import add_prop, rest_on
+    placed=add_prop(prop,p.get('propLengthMeters',1.6),p.get('propDeckMeters',.3),p.get('propNoseAheadMeters'),p.get('propFlip',False),p.get('propReverse',False))
+    rest_on(arm,placed['deck'])
+    (out/'prop.json').write_text(json.dumps(placed,indent=2))
 files=render_views(out)
-result(out,[{'name':k,'kind':'image','path':v} for k,v in files.items()],nativeHeight=native,scale=s,boneCount=len(arm.data.bones))
+result(out,[{'name':k,'kind':'image','path':v} for k,v in files.items()],nativeHeight=native,scale=s,boneCount=len(arm.data.bones),prop=placed)

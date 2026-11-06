@@ -17,21 +17,22 @@ export function MotionNode({ id, data }: NodeProps<MotionGraphNode>) {
   const query = useQuery({ queryKey: ["character-job", data.activeJobId], queryFn: () => pollCharacterJob(data.activeJobId!), enabled: !!data.activeJobId, refetchInterval: 2000 });
   useEffect(() => {
     const job = query.data; if (!data.activeJobId || !job) return;
-    if (job.state === "succeeded" && job.result) { updatePipelineNode(id, resultPatch(job.result, data)); markNodeDirty(id); }
+    if (job.state === "succeeded" && job.result?.firstFrameOnly) updatePipelineNode(id, { activeJobId: null, runStatus: null, errorMessage: null, motionReport: job.result.motion ?? null });
+    else if (job.state === "succeeded" && job.result) { updatePipelineNode(id, resultPatch(job.result, data)); markNodeDirty(id); }
     else if (job.state === "failed") updatePipelineNode(id, { activeJobId: null, runStatus: "FAILED", errorMessage: job.error ?? "Job failed", motionReport: job.result?.motion ?? data.motionReport, lastRunCost: job.result?.lastRunCost ?? data.lastRunCost, artifactAssetIds: { ...data.artifactAssetIds, ...Object.fromEntries((job.result?.assets ?? []).map((a) => [a.name, a.assetId])) } });
   }, [query.data, data, id]);
   const node = { id, type: "motion" as const, data, position: { x: 0, y: 0 } };
   const input = characterInputs(node, graph.nodes as unknown as CarvingNode[], graph.edges as unknown as CarvingEdge[]);
   const posture = graph.nodes.find((n) => n.type === "posture" && graph.edges.some((e) => e.source === n.id && e.target === id && e.targetHandle === "pose-in"));
   const report = query.data?.result?.motion ?? data.motionReport;
-  async function run() {
+  async function run(firstFrameOnly = false) {
     setSubmitting(true);
     try {
       const live = snapshot(graphHistory.value); if (!live.activeProjectId) throw new Error("No active project");
       const current = live.nodes.find((n) => n.id === id) as unknown as MotionGraphNode;
       const liveInput = characterInputs(current, live.nodes as unknown as CarvingNode[], live.edges as unknown as CarvingEdge[]);
       if (liveInput.postureConnected && !liveInput.poseAssetId) throw new Error("Run the posture first");
-      const job = await submitCharacterJob("motion", { projectId: live.activeProjectId, nodeId: id, data: current.data, ...liveInput });
+      const job = await submitCharacterJob("motion", { projectId: live.activeProjectId, nodeId: id, data: current.data, ...liveInput, ...(firstFrameOnly ? { firstFrameOnly } : {}) });
       patch({ activeJobId: job.jobId, motionReport: null, errorMessage: null, runStatus: "Queued" });
     } catch (e) { patch({ errorMessage: e instanceof Error ? e.message : "Run failed" }); }
     finally { setSubmitting(false); }
@@ -44,6 +45,7 @@ export function MotionNode({ id, data }: NodeProps<MotionGraphNode>) {
   return <NodeChrome title={data.moveName ? `Motion · ${data.moveName}` : "Motion"} nodeId={id} testId="motion-node" accentClassName="bg-[#ffd400]" collapsed={data.collapsed} onToggleCollapsed={() => patch({ collapsed: !data.collapsed })}>
     <Handle type="target" id="glb-in" position={Position.Left} /><Handle type="source" id="glb-out" position={Position.Right} />
     <Handle type="target" id="pose-in" position={Position.Left} style={{ top: 80, background: "#7950c8" }} /><Handle type="source" id="pose-out" position={Position.Right} style={{ top: 80, background: "#7950c8" }} />
+    <Handle type="target" id="prop-in" position={Position.Left} style={{ top: 120 }} title="Prop the character rests on (GLB)" />
     {!data.collapsed && <>
       {field("moveName", "Move name")}{posture?.type === "posture" ? <div className="text-xs">First pose: {posture.data.name} (connected){image(posture.data.stillAssetId ?? undefined, "Connected posture")}{!posture.data.poseAssetId && <p role="alert">Run the posture first</p>}</div> : field("firstPose", "First pose", ["standing", "low", "high", "prone"])}
       {data.takeVideoAssetId && <div><p className="text-xs">{data.takeLabel ?? "Source take"}</p><video className="nodrag w-full" src={getAssetUrl(data.takeVideoAssetId)} muted loop controls preload="metadata" /></div>}
@@ -51,8 +53,10 @@ export function MotionNode({ id, data }: NodeProps<MotionGraphNode>) {
       {data.sourceNote && <p className="text-xs">{data.sourceNote}</p>}
       {data.importedPrompt && <details className="nodrag text-xs"><summary>Source prompt</summary>{data.importedPrompt}</details>}
       <label className="block text-xs font-bold">Action sentence<textarea className="nodrag block w-full border-2 border-black p-1" maxLength={600} value={data.actionSentence} onChange={(e) => patch({ actionSentence: e.target.value })} /></label>
+      {input.propAssetId && <div className="space-y-1 border-2 border-black p-2"><p className="text-xs font-bold">Prop connected: laid flat under the character, deck at the height below</p>{field("propName", "Prop name (used in the prompt)")}{field("propLengthMeters", "Prop length (metres)", undefined, .2, 10, .01)}{field("propDeckMeters", "Deck height above the floor (metres)", undefined, 0, 2, .01)}<label className="block text-xs font-bold">Nose ahead of the hips (metres, empty = centred)<input className="nodrag block w-full border-2 border-black p-1" type="number" step={.01} value={data.propNoseAheadMeters ?? ""} onChange={(e) => patch({ propNoseAheadMeters: e.target.value === "" ? null : Number(e.target.value) })} /></label><label className="text-xs"><input className="nodrag mr-1" type="checkbox" checked={data.propFlip} onChange={(e) => patch({ propFlip: e.target.checked })} />Upside down</label> <label className="text-xs"><input className="nodrag mr-1" type="checkbox" checked={data.propReverse} onChange={(e) => patch({ propReverse: e.target.checked })} />Nose and tail swapped</label></div>}
       {field("planted", "Planted", ["feet", "hands", "body"])}{field("subjectDescription", "Subject description")}{field("clipSeconds", "Clip seconds", undefined, 3, 4, .1)}{field("takeBudget", "Take budget", undefined, 1, 12, 1)}{field("seedBase", "Seed base (empty = random)")}{field("heightMeters", "Character height (metres)", undefined, .01, 100, .1)}
-      <button className="nodrag w-full border-[3px] border-black bg-[#ffd400] p-2 text-xs font-bold disabled:opacity-50" disabled={busy || (input.postureConnected && !input.poseAssetId) || !input.meshAssetIds.length || !data.actionSentence.trim()} onClick={run}>{busy ? `${query.data?.result?.progress ?? 0}% ${query.data?.result?.status ?? "Queued"}` : `Run · ${estimateNodeCost(node).label}`}</button>
+      <button className="nodrag w-full border-[3px] border-black bg-[#ffd400] p-2 text-xs font-bold disabled:opacity-50" disabled={busy || (input.postureConnected && !input.poseAssetId) || !input.meshAssetIds.length || !data.actionSentence.trim()} onClick={() => run()}>{busy ? `${query.data?.result?.progress ?? 0}% ${query.data?.result?.status ?? "Queued"}` : `Run · ${estimateNodeCost(node).label}`}</button>
+      <button className="nodrag w-full border-[3px] border-black bg-white p-2 text-xs font-bold disabled:opacity-50" disabled={busy || (input.postureConnected && !input.poseAssetId) || !input.meshAssetIds.length || !data.actionSentence.trim()} onClick={() => run(true)}>First frame only · $0</button>
       {report && <div className="space-y-2 text-xs">
         {image(report.reference.assetId, "Two-view reference frame")}
         <details className="nodrag"><summary>Prompt</summary><p className="whitespace-pre-wrap">{report.prompt}</p></details>

@@ -6,7 +6,7 @@ import { runMotionStage, type BlenderResult } from "./blender";
 import { motionSlug, type MotionReport, type Take } from "./motion";
 import type { PipelineData } from "./schema";
 type Context = {
-  directory: string; input: string; pose?: string; data: PipelineData;
+  directory: string; input: string; pose?: string; prop?: string; firstFrameOnly?: boolean; data: PipelineData;
   progress: (value: number, status: string, partial?: object) => Promise<void>;
   save: (file: BlenderResult["files"][number]) => Promise<string>;
   video: (reference: string, prompt: string, seed: number, prefix: string, submitted: (id: string) => Promise<void>) => Promise<{ assetId: string; path: string }>;
@@ -30,13 +30,19 @@ export async function runMotionJob(c: Context) {
     const r = await runMotionStage(script, { ...args, creature }, directory, python, creature, (p, s) => { writes = writes.then(() => progress(p, s)); });
     await writes; return r;
   }
-  const reference = await step("Reference", () => stage("reference", { input: c.input, ...d, pose: c.pose }, creature));
+  const reference = await step("Reference", () => stage("reference", { input: c.input, ...d, pose: c.pose, prop: c.prop }, creature));
   report.scale = Number(reference.scale); report.nativeHeight = Number(reference.nativeHeight);
   report.reference.assetId = await c.save({ name: "reference-image", kind: "image", path: join(creature, "reference.png") });
   const promptDir = join(root, "prompt");
   await step("Prompt", () => stage("prompt", { actionSentence: d.actionSentence }, promptDir));
   report.prompt = await readFile(join(promptDir, "prompt.txt"), "utf8");
   await c.save({ name: "prompt-txt", kind: "text", path: join(promptDir, "prompt.txt") });
+  if (c.firstFrameOnly) {
+    // Free: the first frame and the prompt a run would send, for sign-off before any paid take.
+    await writeFile(join(root, "motion-report.json"), JSON.stringify(report, null, 2));
+    await c.save({ name: "motion-report", kind: "json", path: join(root, "motion-report.json") });
+    return { motion: report, lastRunCost: 0, firstFrameOnly: true };
+  }
   const info = join(creature, "rig-info.json"), blend = join(creature, "rig.blend");
   async function saveReport() {
     await writeFile(join(root, "motion-report.json"), JSON.stringify(report, null, 2));

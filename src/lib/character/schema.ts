@@ -58,6 +58,13 @@ export const pipelineDataSchema = z.object({
   fps: z.number().positive().optional(),
   durationSeconds: z.number().nonnegative().optional(),
   importedPrompt: z.string().optional(),
+  /** Motion with a prop (prop-in): what the character rests on, laid flat under the rig in the studio. */
+  propName: z.string().min(1).max(40).default("board"),
+  propLengthMeters: z.number().min(.2).max(10).default(1.6),
+  propDeckMeters: z.number().min(0).max(2).default(.3),
+  propNoseAheadMeters: z.number().min(-10).max(10).nullable().default(null),
+  propFlip: z.boolean().default(false),
+  propReverse: z.boolean().default(false),
 });
 export type PipelineData = z.infer<typeof pipelineDataSchema>;
 export function createPipelineData(kind?: string) { return pipelineDataSchema.parse(kind === "rig" ? { engine: "meshy" } : {}); }

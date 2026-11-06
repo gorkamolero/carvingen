@@ -29,6 +29,8 @@ export const pipelineRequestSchema = z.object({
   projectId: z.string().min(1), nodeId: z.string().min(1),
   data: z.record(z.string(), z.unknown()),
   poseAssetId: z.string().optional(),
+  propAssetId: z.string().optional(),
+  firstFrameOnly: z.boolean().optional(),
   postureConnected: z.boolean().optional(),
   endClipAssetId: z.string().optional(),
   inputRigEngine: z.enum(["meshy", "tripo"]).optional(),
@@ -42,7 +44,7 @@ export const pipelineRequestSchema = z.object({
 });
 export type PipelineRequest = z.infer<typeof pipelineRequestSchema>;
 export type JobOutput = { name: string; kind: string; assetId: string };
-export type PipelineResult = { motion?: MotionReport; lastRunCost?: number; assets: JobOutput[]; outputAssetId: string | null; triangleCount?: number; boneNames?: string[]; rigEngine?: "meshy" | "tripo"; tripoRigTaskId?: string | null; rigTaskId?: string | null; budgetPass?: boolean; clips?: unknown[] };
+export type PipelineResult = { firstFrameOnly?: boolean; motion?: MotionReport; lastRunCost?: number; assets: JobOutput[]; outputAssetId: string | null; triangleCount?: number; boneNames?: string[]; rigEngine?: "meshy" | "tripo"; tripoRigTaskId?: string | null; rigTaskId?: string | null; budgetPass?: boolean; clips?: unknown[] };
 export const RUNNABLE_KINDS = ["mesh", "multiview", "bake", "rig", "posture", "motion", "animate", "export"] as const;
 export type RunnableKind = typeof RUNNABLE_KINDS[number];
 const globalJobs = globalThis as typeof globalThis & { characterJobs?: Set<string> };
@@ -227,8 +229,8 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
       await generate(CHARACTER_ENDPOINTS.rig, buildRigRequest(await url(inputId), d.heightMeters)); break;
     case "motion": {
       if (!d.actionSentence.trim()) throw new Error("Enter an action sentence before running Motion.");
-      getFalKey();
-      metadata = await runMotionJob({ directory, input: await local(inputId), pose: request.poseAssetId ? (await asset(request.poseAssetId)).localPath : undefined, data: d, progress, save: saveLocal,
+      if (!request.firstFrameOnly) getFalKey();
+      metadata = await runMotionJob({ directory, input: await local(inputId), pose: request.poseAssetId ? (await asset(request.poseAssetId)).localPath : undefined, prop: request.propAssetId ? await local(request.propAssetId) : undefined, firstFrameOnly: request.firstFrameOnly, data: d, progress, save: saveLocal,
         video: async (reference, prompt, seed, prefix, submitted) => {
           await generate(CHARACTER_ENDPOINTS.motionVideo, buildMotionVideoRequest(await url(reference), prompt, seed), prefix, submitted);
           const video = assets.find((a) => a.name === prefix && a.kind === "video");
