@@ -51,3 +51,11 @@ with tempfile.TemporaryDirectory(prefix='carvingen-pose-') as tmp:
     maximum=max(errors.values());print('ROUND_TRIP_MAX_METRES',maximum,flush=True)
     assert len(actual)==len(expected)==22
     assert maximum < .01, errors
+    # Mirror: the left arm becomes the right arm reflected across the middle plane.
+    apply_pose(target, mirror_arms(extract_pose(target), 'left-from-right'))
+    # The torso is not mirrored, so compare each arm segment's direction and length, not shoulder positions.
+    mirrored = joints(target)
+    for a, b in [('Arm', 'ForeArm'), ('ForeArm', 'Hand')]:
+        right = Vector(mirrored['Right' + b]) - Vector(mirrored['Right' + a]); left = Vector(mirrored['Left' + b]) - Vector(mirrored['Left' + a])
+        assert (left - Vector((-right.x, right.y, right.z))).length < .01, (a, left, right)
+    print('MIRROR_OK', flush=True)

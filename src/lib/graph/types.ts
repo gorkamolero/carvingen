@@ -158,7 +158,9 @@ export type PipelineNode = { [K in SharedPipelineKind]: Node<PipelineData, K> }[
 export type MotionGraphNode = Node<PipelineData, "motion">;
 export const postureDataSchema = z.object({
   name: z.string().max(120).default("Posture"),
-  source: z.enum(["preset", "clip", "motion-end"]).default("preset"),
+  source: z.enum(["preset", "clip", "motion-end", "posture"]).default("preset"),
+  /** Copy one arm onto the other, mirrored: both arms the same, e.g. a two-arm stroke from a one-arm pose. */
+  mirrorArms: z.enum(["none", "left-from-right", "right-from-left"]).default("none"),
   preset: pipelineDataSchema.shape.firstPose,
   clipAssetId: z.string().nullable().default(null),
   clipFrame: z.union([z.enum(["first", "last"]), z.number().int()]).default("first"),

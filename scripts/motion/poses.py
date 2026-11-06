@@ -107,3 +107,17 @@ def still(out):
     camera('still', centre + Vector((.55, -.8, .45)).normalized() * size * 3, centre, size * .9)
     path = out / 'still.png'; sc.render.filepath = str(path); bpy.ops.render.render(write_still=True)
     return str(path)
+
+ARM_CHAIN = ('Shoulder', 'Arm', 'ForeArm', 'Hand')
+
+def mirror_arms(data, mirror):
+    """Copy one arm onto the other, mirrored across the body's middle plane (X = 0): 'left-from-right' or
+    'right-from-left'. Rotations are world deltas, so the mirror of q = (w, x, y, z) is (w, x, -y, -z)."""
+    if mirror in (None, '', 'none'): return data
+    source, target = ('Right', 'Left') if mirror == 'left-from-right' else ('Left', 'Right')
+    rotations = dict(data['rotations'])
+    for key, q in data['rotations'].items():
+        if not key.startswith(source) or not key[len(source):].startswith(ARM_CHAIN): continue
+        other = target + key[len(source):]
+        if other in rotations: rotations[other] = [q[0], q[1], -q[2], -q[3]]
+    return {**data, 'rotations': rotations}

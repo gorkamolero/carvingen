@@ -34,11 +34,12 @@ export function characterInputs(node: CarvingNode, nodes: readonly CarvingNode[]
   });
   const posture = incoming("pose-in").find((n) => n.type === "posture");
   const endMotion = incoming("pose-in").find((n) => n.type === "motion");
+  const basePosture = node.type === "posture" ? incoming("pose-in").find((n) => n.type === "posture") : undefined;
   const prop = incoming("prop-in").find((n) => "outputAssetId" in n.data && n.data.outputAssetId);
   const rig = incoming("glb-in")[0];
   const inputRigEngine = rig && "rigEngine" in rig.data ? rig.data.rigEngine ?? undefined : undefined;
   const inputTripoRigTaskId = inputRigEngine === "tripo" && rig && "tripoRigTaskId" in rig.data ? rig.data.tripoRigTaskId ?? undefined : undefined;
-  return { propAssetId: prop && "outputAssetId" in prop.data ? prop.data.outputAssetId ?? undefined : undefined, poseAssetId: posture?.data.poseAssetId ?? undefined, postureConnected: !!posture, endClipAssetId: endMotion?.data.outputAssetId ?? undefined, inputRigEngine, inputTripoRigTaskId, ...(viewNames ? { viewNames } : {}), imageAssetIds: viewNames ? imageAssetIds : [...new Set(imageAssetIds)], meshAssetIds: [...new Set(meshAssetIds)], animationAssetIds: incoming("animation-in").flatMap((n) => n.type === "animation" && n.data.assetId ? [n.data.assetId] : []) };
+  return { propAssetId: prop && "outputAssetId" in prop.data ? prop.data.outputAssetId ?? undefined : undefined, poseAssetId: posture?.data.poseAssetId ?? undefined, postureConnected: !!posture, endClipAssetId: endMotion?.data.outputAssetId ?? undefined, basePoseAssetId: basePosture?.type === "posture" ? basePosture.data.poseAssetId ?? undefined : undefined, inputRigEngine, inputTripoRigTaskId, ...(viewNames ? { viewNames } : {}), imageAssetIds: viewNames ? imageAssetIds : [...new Set(imageAssetIds)], meshAssetIds: [...new Set(meshAssetIds)], animationAssetIds: incoming("animation-in").flatMap((n) => n.type === "animation" && n.data.assetId ? [n.data.assetId] : []) };
 }
 export async function submitCharacterJob(kind: string, request: PipelineRequest) {
   return fetchJson<{ jobId: string }>(`/api/jobs/${kind}`, { method: "POST", body: JSON.stringify(request) });

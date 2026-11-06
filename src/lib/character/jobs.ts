@@ -33,6 +33,7 @@ export const pipelineRequestSchema = z.object({
   firstFrameOnly: z.boolean().optional(),
   postureConnected: z.boolean().optional(),
   endClipAssetId: z.string().optional(),
+  basePoseAssetId: z.string().optional(),
   inputRigEngine: z.enum(["meshy", "tripo"]).optional(),
   inputTripoRigTaskId: z.string().min(1).optional(),
   providerUrls: z.record(z.string(), z.url()).optional(),
@@ -186,9 +187,10 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
   switch (kind) {
     case "posture": {
       const p = postureDataSchema.parse(request.data);
-      const id = p.source === "preset" ? inputId : p.source === "clip" ? p.clipAssetId : request.endClipAssetId;
-      if (!id) throw new Error(p.source === "motion-end" ? "Connect a Motion with an output clip" : "Upload a clip or connect a rig");
-      await blender("posture", { input: await local(id), source: p.source, preset: p.preset, frame: p.source === "motion-end" ? "last" : p.clipFrame, heightMeters: p.heightMeters, texture: p.textureAssetId ? (await asset(p.textureAssetId)).localPath : undefined });
+      const id = p.source === "preset" || p.source === "posture" ? inputId : p.source === "clip" ? p.clipAssetId : request.endClipAssetId;
+      if (!id) throw new Error(p.source === "motion-end" ? "Connect a Motion with an output clip" : p.source === "posture" ? "Connect the rig to render this posture on" : "Upload a clip or connect a rig");
+      if (p.source === "posture" && !request.basePoseAssetId) throw new Error("Connect a Posture that has been run");
+      await blender("posture", { input: await local(id), source: p.source, preset: p.preset, frame: p.source === "motion-end" ? "last" : p.clipFrame, heightMeters: p.heightMeters, mirror: p.mirrorArms, pose: request.basePoseAssetId ? (await asset(request.basePoseAssetId)).localPath : undefined, texture: p.textureAssetId ? (await asset(p.textureAssetId)).localPath : undefined });
       return { assets, outputAssetId: null, lastRunCost: 0 };
     }
     case "mesh": {

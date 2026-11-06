@@ -10,6 +10,10 @@ Motion's pose output. Run locally for $0 to make a portable pose file, the same
 1536×768 reference layout, and a 512 px still. An optional PNG repairs missing FBX
 textures. A separate reference image and note retain the source decision.
 
+Choose source `posture` and connect another Posture's pose output, plus a rig, to branch a new posture off an
+existing one. **Arms** can copy one arm onto the other, mirrored across the body's middle plane (for a two-arm
+stroke from a one-arm pose); the torso is left as it is.
+
 Connect Posture → Motion using the purple pose handles to start from that pose.
 Run the posture first; otherwise Motion is blocked. With no pose input, First pose
 still selects a preset. The posture's image output can feed a Prompt. Pose links
