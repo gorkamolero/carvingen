@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
 import { db } from "@/lib/db/client";
@@ -93,7 +93,7 @@ export async function loadProject(id: string): Promise<ProjectGraph> {
   };
 }
 
-export async function saveProjectGraph(input: ProjectGraph) {
+export async function saveProjectGraph(input: ProjectGraph, owned?: { nodes: string[]; edges: string[] }) {
   ensureDatabase();
 
   const existing = await db.query.projects.findFirst({
@@ -116,13 +116,17 @@ export async function saveProjectGraph(input: ProjectGraph) {
       .where(eq(projects.id, input.id))
       .run();
 
-    tx.delete(nodes).where(eq(nodes.projectId, input.id)).run();
-    tx.delete(edges).where(eq(edges.projectId, input.id)).run();
+    // Scoped imports must retain unrelated rows byte-for-byte, including legacy
+    // JSON that acquires defaults when deserialized for the editor.
+    if (!owned || owned.nodes.length) tx.delete(nodes).where(owned ? and(eq(nodes.projectId, input.id), inArray(nodes.id, owned.nodes)) : eq(nodes.projectId, input.id)).run();
+    if (!owned || owned.edges.length) tx.delete(edges).where(owned ? and(eq(edges.projectId, input.id), inArray(edges.id, owned.edges)) : eq(edges.projectId, input.id)).run();
+    const writeNodes = owned ? input.nodes.filter((n) => owned.nodes.includes(n.id)) : input.nodes;
+    const writeEdges = owned ? input.edges.filter((e) => owned.edges.includes(e.id)) : input.edges;
 
-    if (input.nodes.length) {
+    if (writeNodes.length) {
       tx.insert(nodes)
         .values(
-          input.nodes.map((node) => ({
+          writeNodes.map((node) => ({
             ...serializeNode(node),
             projectId: input.id,
             type: node.type,
@@ -131,10 +135,10 @@ export async function saveProjectGraph(input: ProjectGraph) {
         .run();
     }
 
-    if (input.edges.length) {
+    if (writeEdges.length) {
       tx.insert(edges)
         .values(
-          input.edges.map((edge) => ({
+          writeEdges.map((edge) => ({
             id: edge.id,
             projectId: input.id,
             source: edge.source,

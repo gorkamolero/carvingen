@@ -11,7 +11,7 @@ export function markDownstreamInputsChanged(
   while (queue.length > 0) {
     const current = queue.shift()!;
     for (const edge of edges) {
-      if (edge.source === current && !dirty.has(edge.target)) {
+      if (edge.data?.kind !== "pose" && edge.sourceHandle !== "pose-out" && edge.source === current && !dirty.has(edge.target)) {
         dirty.add(edge.target);
         queue.push(edge.target);
       }

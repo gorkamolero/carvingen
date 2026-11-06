@@ -7,9 +7,9 @@ import { eq } from "drizzle-orm";
 
 const directory = mkdtempSync(join(tmpdir(), "carvingen-projects-"));
 vi.stubEnv("DATABASE_PATH", join(directory, "test.sqlite"));
-const { getOrCreateInitialProject, listProjects, createProject, loadProject } = await import("@/lib/db/repositories/projects");
+const { getOrCreateInitialProject, listProjects, createProject, loadProject, saveProjectGraph } = await import("@/lib/db/repositories/projects");
 const { db } = await import("@/lib/db/client");
-const { projects } = await import("@/lib/db/schema");
+const { projects, nodes, edges } = await import("@/lib/db/schema");
 afterAll(() => {
   db.$client.close();
   rmSync(directory, { recursive: true, force: true });
@@ -25,4 +25,18 @@ it("atomically creates once, chooses latest updated and never creates for unknow
   expect((await getOrCreateInitialProject()).id).toBe(initial[0].id);
   await expect(loadProject("missing")).rejects.toMatchObject({ status: 404 });
   expect(await listProjects()).toHaveLength(2);
+});
+
+it("scoped imports preserve legacy JSON and unrelated edges byte-for-byte", async () => {
+  const graph = await createProject("Scoped import");
+  const legacy = '{ "unknownLegacyField": 7 }';
+  db.insert(nodes).values({ id: "legacy", projectId: graph.id, type: "rig", positionX: 50, positionY: 60, dataJson: legacy }).run();
+  db.insert(edges).values({ id: "legacy-edge", projectId: graph.id, source: "legacy", target: "new", sourceHandle: "glb-out", targetHandle: "glb-in", dataJson: '{ "kind": "glb" }' }).run();
+  const { createPostureData } = await import("@/lib/graph/types");
+  const loaded = await loadProject(graph.id);
+  loaded.nodes.push({ id: "new", type: "posture", position: { x: 1000, y: 2000 }, data: createPostureData() });
+  await saveProjectGraph(loaded, { nodes: ["new"], edges: [] });
+  expect(db.select().from(nodes).where(eq(nodes.id, "legacy")).get()?.dataJson).toBe(legacy);
+  expect(db.select().from(edges).where(eq(edges.id, "legacy-edge")).get()?.dataJson).toBe('{ "kind": "glb" }');
+  expect((await loadProject(graph.id)).nodes).toHaveLength(2);
 });

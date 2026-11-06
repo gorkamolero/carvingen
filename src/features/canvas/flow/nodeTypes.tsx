@@ -1,3 +1,4 @@
+import { PostureNode } from "@/features/canvas/nodes/PostureNode";
 import { CharacterNode } from "@/features/canvas/nodes/CharacterNode";
 import { VideoNode } from "@/features/canvas/nodes/VideoNode";
 import { ImageNode } from "@/features/canvas/nodes/ImageNode";
@@ -9,6 +10,7 @@ import { ViewerNode } from "@/features/canvas/nodes/ViewerNode";
 import { MotionNode } from "@/features/canvas/nodes/MotionNode";
 
 export const nodeTypes = {
+  posture: PostureNode,
   motion: MotionNode,
   multiview: CharacterNode,
   bake: CharacterNode,

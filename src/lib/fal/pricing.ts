@@ -12,6 +12,7 @@ export const CHARACTER_PRICES = {
 } as const;
 export function estimateNodeCost(node: Pick<CarvingNode, "type" | "data">): { usd: number | null; label: string } {
   const d = node.data;
+  if (node.type === "posture") return { usd: 0, label: "$0.00" };
   if (node.type === "motion" && "takeBudget" in d) { const usd = Math.round(d.takeBudget * 28) / 100; return { usd, label: `up to ~$${usd.toFixed(2)} · ${d.takeBudget} takes` }; }
   if ((node.type === "prompt" && "model" in d && d.model === "codex/gpt-image") || (node.type === "multiview" && "imageModel" in d && d.imageModel === "codex/gpt-image")) return { usd: 0, label: "$0 · Codex subscription" };
   if (node.type === "mesh" && "provider" in d) {

@@ -1,4 +1,5 @@
 "use client";
+import { displayEdge } from "@/lib/graph/edge-style";
 /* eslint-disable @next/next/no-img-element */
 import { Background, Handle, Position, ReactFlow, useNodesInitialized, useReactFlow, type NodeProps, type Node } from "@xyflow/react";
 import { useEffect, useMemo } from "react";
@@ -41,6 +42,8 @@ export function cardLines(kind: string, d: Record<string, unknown>): string[] {
   const num = (key: string) => typeof v(key) === "number" ? (v(key) as number).toLocaleString("en-US") : String(v(key));
   const lines: (string | false)[] = [];
   switch (kind) {
+    case "posture": lines.push(`${v("name")} · ${v("source")} · ${v("poseAssetId") ? "ready" : "not run"}`); break;
+    case "motion": lines.push(`${v("moveName")} · ${v("frameCount") ?? "?"} frames · ${v("playback") ?? "generated"}`); break;
     case "prompt": {
       const text = String(v("text") ?? "");
       lines.push(has("model") && `Model · ${v("model")}`, has("aspectRatio") && `Aspect · ${v("aspectRatio")}`, text && (text.length > 160 ? `${text.slice(0, 157)}…` : text));
@@ -75,5 +78,5 @@ export function CaptureCanvas({ graph }: { graph: ProjectGraph }) {
     const text = cardLines(n.type ?? "", d as Record<string, unknown>).join("\n");
     return { id: n.id, type: "capture", position: n.position, data: { kind: n.type!, asset, image: getNodeImageAssetId(n), exposure: "exposure" in d ? d.exposure : 1, text, handles: handles.filter((h, i) => handles.findIndex((other) => other.id === h.id && other.type === h.type) === i) } };
   }), [graph]);
-  return <main style={{ width: "100vw", height: "100vh", background: "#f4efdf" }}><style>{`nextjs-portal { display: none !important; } body { margin: 0; }`}</style><ReactFlow defaultNodes={nodes} defaultEdges={graph.edges} nodeTypes={types} fitView minZoom={0.001} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} panOnDrag={false} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} onlyRenderVisibleElements={false} proOptions={{ hideAttribution: true }}><Ready empty={nodes.length === 0} viewers={nodes.filter((n) => n.data.asset).length} /><Background gap={20} color="#0002" /></ReactFlow></main>;
+  return <main style={{ width: "100vw", height: "100vh", background: "#f4efdf" }}><style>{`nextjs-portal { display: none !important; } body { margin: 0; }`}</style><ReactFlow defaultNodes={nodes} defaultEdges={graph.edges.map((edge) => displayEdge(edge, graph.nodes.find((n) => n.id === edge.target)?.type))} nodeTypes={types} fitView minZoom={0.001} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} panOnDrag={false} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} onlyRenderVisibleElements={false} proOptions={{ hideAttribution: true }}><Ready empty={nodes.length === 0} viewers={nodes.filter((n) => n.data.asset).length} /><Background gap={20} color="#0002" /></ReactFlow></main>;
 }

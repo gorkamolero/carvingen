@@ -24,6 +24,7 @@ export function getActivePromptAssetId(node: CarvingNode) {
 }
 
 export function getNodeImageAssetId(node: CarvingNode) {
+  if (node.type === "posture") return node.data.renderAssetId;
   if (node.type === "multiview") return node.data.activeAssetId ?? node.data.artifactAssetIds.front ?? null;
   if (node.type === "image") {
     return node.data.assetId;

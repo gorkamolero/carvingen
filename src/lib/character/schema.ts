@@ -50,6 +50,14 @@ export const pipelineDataSchema = z.object({
   inPlace: z.boolean().default(true),
   tripoPresetIds: z.array(z.enum(TRIPO_PRESET_IDS)).max(10).default(["preset:idle", "preset:walk"]),
   rigTaskId: z.string().nullable().default(null),
+  takeVideoAssetId: z.string().optional(),
+  takeLabel: z.string().optional(),
+  sourceNote: z.string().optional(),
+  playback: z.enum(["loop", "once"]).optional(),
+  frameCount: z.number().int().nonnegative().optional(),
+  fps: z.number().positive().optional(),
+  durationSeconds: z.number().nonnegative().optional(),
+  importedPrompt: z.string().optional(),
 });
 export type PipelineData = z.infer<typeof pipelineDataSchema>;
 export function createPipelineData(kind?: string) { return pipelineDataSchema.parse(kind === "rig" ? { engine: "meshy" } : {}); }

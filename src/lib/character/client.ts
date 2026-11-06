@@ -25,10 +25,12 @@ export function characterInputs(node: CarvingNode, nodes: readonly CarvingNode[]
     }
     return n.data.outputAssetId ? [n.data.outputAssetId] : Object.entries(n.data.artifactAssetIds).filter(([k]) => /fbx/.test(k)).slice(0, 1).map(([, id]) => id);
   });
+  const posture = incoming("pose-in").find((n) => n.type === "posture");
+  const endMotion = incoming("pose-in").find((n) => n.type === "motion");
   const rig = incoming("glb-in")[0];
   const inputRigEngine = rig && "rigEngine" in rig.data ? rig.data.rigEngine ?? undefined : undefined;
   const inputTripoRigTaskId = inputRigEngine === "tripo" && rig && "tripoRigTaskId" in rig.data ? rig.data.tripoRigTaskId ?? undefined : undefined;
-  return { inputRigEngine, inputTripoRigTaskId, ...(viewNames ? { viewNames } : {}), imageAssetIds: viewNames ? imageAssetIds : [...new Set(imageAssetIds)], meshAssetIds: [...new Set(meshAssetIds)], animationAssetIds: incoming("animation-in").flatMap((n) => n.type === "animation" && n.data.assetId ? [n.data.assetId] : []) };
+  return { poseAssetId: posture?.data.poseAssetId ?? undefined, postureConnected: !!posture, endClipAssetId: endMotion?.data.outputAssetId ?? undefined, inputRigEngine, inputTripoRigTaskId, ...(viewNames ? { viewNames } : {}), imageAssetIds: viewNames ? imageAssetIds : [...new Set(imageAssetIds)], meshAssetIds: [...new Set(meshAssetIds)], animationAssetIds: incoming("animation-in").flatMap((n) => n.type === "animation" && n.data.assetId ? [n.data.assetId] : []) };
 }
 export async function submitCharacterJob(kind: string, request: PipelineRequest) {
   return fetchJson<{ jobId: string }>(`/api/jobs/${kind}`, { method: "POST", body: JSON.stringify(request) });

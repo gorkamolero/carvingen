@@ -2,6 +2,67 @@
 
 Connect **Rig → Motion → Export** (or Viewer). Motion makes one custom clip from a single two-view video. It renders the rig, uses anymove's unchanged prompt template, requests MiniMax H3 Max on fal, reads human joints with RTMW whole-body through rtmlib on CPU, then fits the rig with anymove's bounded torch optimiser. There is no trained creature reader, LoRA or CUDA dependency. The first passing take stops the job.
 
+## Postures
+
+A **Posture** is a reusable frame. Connect Rig → Posture for a preset, upload a clip
+and choose its first, last or numbered frame, or select `motion-end` and connect a
+Motion's pose output. Run locally for $0 to make a portable pose file, the same
+1536×768 reference layout, and a 512 px still. An optional PNG repairs missing FBX
+textures. A separate reference image and note retain the source decision.
+
+Connect Posture → Motion using the purple pose handles to start from that pose.
+Run the posture first; otherwise Motion is blocked. With no pose input, First pose
+still selects a preset. The posture's image output can feed a Prompt. Pose links
+show relationships without marking downstream generation dirty.
+
+Pose JSON uses `format: "carvingen-pose"`, `version: 1`, canonical bone keys,
+world rotation deltas (quaternions in w,x,y,z order) from rest, and a world hips
+offset in metres. Both stages use the same rest-height normalization: Z up,
+facing −Y, hips centred, then ground placement. Transfers require the same
+character proportions and hierarchy; they are not a general retargeter.
+
+## Import existing moves
+
+`pnpm moves:import outputs/moves/example.json` imports local FBX/GLB clips, takes,
+postures and references into an **existing** project without provider calls:
+
+```json
+{
+  "projectId": "existing-project",
+  "rigNodeId": "existing-rig",
+  "texture": "/local/character/texture.png",
+  "origin": { "x": 0, "y": 0 },
+  "postures": [
+    { "id": "ready", "name": "Ready", "clip": "/local/character/reach.fbx", "frame": "first", "note": "Approved starting frame." },
+    { "id": "rest", "name": "Rest", "clip": "/local/character/reach.fbx", "frame": "last" }
+  ],
+  "moves": [
+    { "id": "reach", "name": "Reach", "clip": "/local/character/reach.fbx", "playback": "once", "take": "/local/character/take.mp4", "takeLabel": "Source take", "prompt": { "file": "/local/character/prompt.txt" }, "reference": "/local/character/reference.png", "note": "Edited from the recorded take.", "start": "ready", "end": "rest" }
+  ],
+  "images": [{ "id": "prop", "name": "Prop reference", "file": "/local/character/prop.png" }]
+}
+```
+
+Paths are absolute or relative to the working directory. `texture`, move `take`,
+`takeLabel`, `prompt`, `reference`, `note`, `end`, and posture `reference`/`note`
+are optional; `images` defaults to empty. `prompt` accepts literal text, a text
+file path, or `{ "file": "path" }`. `frame` accepts `first`, `last`, or an integer
+in the imported action's frame range. `end` also accepts a list of posture IDs
+for branches. IDs contain letters, digits, underscores and hyphens.
+
+Files stay under `outputs/moves/`. Content hashes deduplicate assets and cache
+Blender results; changed clips, textures or conversion code invalidate the cache.
+Refresh updates imported nodes and edges, preserving positions and collapse
+states, with all unrelated graph contents retained. New nodes start below the
+existing canvas, with references to the left and Viewers below their Motions.
+End edges show `exact` below 1 cm, otherwise the largest canonical joint gap in
+centimetres after hips XY alignment (vertical differences remain meaningful).
+
+The importer checkpoints SQLite and copies it into `outputs/backups/` before
+writing. **Reload an open project tab before editing after import**: autosave
+can otherwise restore its old graph. `pnpm test:motion` includes a generated
+Unity FBX → pose → Mixamo GLB round trip; no binary fixture is committed.
+
 ## Inputs and cost
 
 Move name names the Blender action and glTF animation; artifact filenames use a lowercase hyphenated slug. First pose selects standing, low crouch, high relaxed stance or prone. Planted selects feet, hands or the lower body. Character height uses the shared pipeline default, 1.8 metres. Subject description describes the existing appearance. Clip seconds trims the beginning to 3–4 seconds (default 3.5), at 24 fps. Take budget is 1–12, default 6. Empty seed base chooses and records a random integer from 1000 to 900000; subsequent takes increment it.

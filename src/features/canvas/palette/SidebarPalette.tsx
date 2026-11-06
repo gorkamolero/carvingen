@@ -43,6 +43,7 @@ const Icons = {
 } as const;
 
 const paletteItems: PaletteItem[] = [
+  { type: "posture", label: "Posture", accent: "bg-[#b7a1ff]", hoverTint: "hover:bg-[#eee7ff]", Icon: () => <span>◇</span> },
   { type: "image", label: "Image", accent: "bg-[#ff6fa8]", hoverTint: "hover:bg-[#ffe7f0]", Icon: Icons.image },
   { type: "prompt", label: "Prompt", accent: "bg-[#ffd400]", hoverTint: "hover:bg-[#fff7bf]", Icon: Icons.prompt },
   { type: "vision", label: "Vision", accent: "bg-[#ff8a3d]", hoverTint: "hover:bg-[#ffe8d5]", Icon: Icons.vision },

@@ -8,7 +8,7 @@ import { createPipelineData, PIPELINE_KINDS, type PipelineData } from "@/lib/cha
 import { canConnectNodes, getHandleKind } from "@/lib/graph/connections";
 import { markDownstreamInputsChanged } from "@/lib/graph/inputs-changed";
 import {
-  createVideoNodeData,
+  createVideoNodeData, createPostureData, type PostureData,
   type VideoNodeData,
   createImageNodeData,
   createMeshNodeData,
@@ -89,6 +89,7 @@ export function markSaved() {
 }
 
 function createNode(nodeType: CarvingNode["type"], position: { x: number; y: number }) {
+  if (nodeType === "posture") return { id: nanoid(), type: nodeType, position, data: createPostureData() } as CarvingNode;
   if (PIPELINE_KINDS.some((kind) => kind === nodeType)) return { id: nanoid(), type: nodeType, position, data: createPipelineData(nodeType) } as CarvingNode;
   if (nodeType === "video") {
     return { id: nanoid(), type: "video", position, data: createVideoNodeData() } as CarvingNode;
@@ -266,5 +267,10 @@ export function updateVideoNode(nodeId: string, patch: Partial<VideoNodeData>) {
 
 export function updatePipelineNode(nodeId: string, patch: Partial<PipelineData>) {
   graphHistory.value.nodes = graphHistory.value.nodes.map((node) => node.id === nodeId ? { ...node, data: { ...node.data, ...patch } } : node) as CarvingNode[];
+  bumpRevision();
+}
+
+export function updatePostureNode(nodeId: string, patch: Partial<PostureData>) {
+  graphHistory.value.nodes = graphHistory.value.nodes.map((node) => node.id === nodeId && node.type === "posture" ? { ...node, data: { ...node.data, ...patch } } : node);
   bumpRevision();
 }

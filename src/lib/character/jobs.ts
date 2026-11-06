@@ -15,7 +15,7 @@ import { z } from "zod";
 import { createJob, completeJob, getJobById, updateJobProgress } from "@/lib/db/repositories/jobs";
 import { createAssetRecord, getAssetById, getAssetBySha } from "@/lib/db/repositories/assets";
 import { getServerEnv, getFalKey } from "@/lib/env";
-import { meshNodeDataSchema } from "@/lib/graph/types";
+import { meshNodeDataSchema, postureDataSchema } from "@/lib/graph/types";
 import { buildMeshRequest, pickMeshSlug } from "@/lib/fal/mesh";
 import { persistRemoteAsset } from "@/lib/storage/persist-remote";
 import { sha256 } from "@/lib/storage/hash";
@@ -28,6 +28,9 @@ import { makeZip } from "./zip";
 export const pipelineRequestSchema = z.object({
   projectId: z.string().min(1), nodeId: z.string().min(1),
   data: z.record(z.string(), z.unknown()),
+  poseAssetId: z.string().optional(),
+  postureConnected: z.boolean().optional(),
+  endClipAssetId: z.string().optional(),
   inputRigEngine: z.enum(["meshy", "tripo"]).optional(),
   inputTripoRigTaskId: z.string().min(1).optional(),
   providerUrls: z.record(z.string(), z.url()).optional(),
@@ -40,15 +43,16 @@ export const pipelineRequestSchema = z.object({
 export type PipelineRequest = z.infer<typeof pipelineRequestSchema>;
 export type JobOutput = { name: string; kind: string; assetId: string };
 export type PipelineResult = { motion?: MotionReport; lastRunCost?: number; assets: JobOutput[]; outputAssetId: string | null; triangleCount?: number; boneNames?: string[]; rigEngine?: "meshy" | "tripo"; tripoRigTaskId?: string | null; rigTaskId?: string | null; budgetPass?: boolean; clips?: unknown[] };
-export const RUNNABLE_KINDS = ["mesh", "multiview", "bake", "rig", "motion", "animate", "export"] as const;
+export const RUNNABLE_KINDS = ["mesh", "multiview", "bake", "rig", "posture", "motion", "animate", "export"] as const;
 export type RunnableKind = typeof RUNNABLE_KINDS[number];
 const globalJobs = globalThis as typeof globalThis & { characterJobs?: Set<string> };
 const active = globalJobs.characterJobs ??= new Set<string>();
 
 export async function startCharacterJob(kind: RunnableKind, raw: unknown) {
   const request = pipelineRequestSchema.parse(raw);
-  if (kind === "mesh") meshNodeDataSchema.parse(request.data); else pipelineDataSchema.parse(request.data);
-  if (["mesh", "multiview"].includes(kind) ? !request.imageAssetIds.length : !request.meshAssetIds.length) throw new Error("Connect an input before running.");
+  if (kind === "mesh") meshNodeDataSchema.parse(request.data); else if (kind === "posture") postureDataSchema.parse(request.data); else pipelineDataSchema.parse(request.data);
+  if (kind === "motion" && request.postureConnected && !request.poseAssetId) throw new Error("Run the posture first");
+  if (kind !== "posture" && (["mesh", "multiview"].includes(kind) ? !request.imageAssetIds.length : !request.meshAssetIds.length)) throw new Error("Connect an input before running.");
   const job = await createJob({ projectId: request.projectId, nodeId: request.nodeId, provider: "local", providerJobId: `server-managed:${randomUUID()}`, providerSlug: `character/${kind}`, requestInput: request });
   active.add(job.jobId);
   void executeCharacterJob(kind, request, job.jobId).then(async (result) => {
@@ -125,7 +129,7 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
     assets.push({ name: file.name, kind: file.kind, assetId: saved.id });
     return saved.id;
   }
-  async function blender(script: "bake" | "retarget" | "export" | "recentre", args: Record<string, unknown>, suffix: string = script) {
+  async function blender(script: "bake" | "retarget" | "export" | "recentre" | "posture", args: Record<string, unknown>, suffix: string = script) {
     let writes = Promise.resolve();
     const result = await runBlender(script, args, join(directory, suffix), (p, s) => { writes = writes.then(() => progress(p, s)); });
     await writes;
@@ -178,6 +182,13 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
   }
   const inputId = request.meshAssetIds[0];
   switch (kind) {
+    case "posture": {
+      const p = postureDataSchema.parse(request.data);
+      const id = p.source === "preset" ? inputId : p.source === "clip" ? p.clipAssetId : request.endClipAssetId;
+      if (!id) throw new Error(p.source === "motion-end" ? "Connect a Motion with an output clip" : "Upload a clip or connect a rig");
+      await blender("posture", { input: await local(id), source: p.source, preset: p.preset, frame: p.source === "motion-end" ? "last" : p.clipFrame, heightMeters: p.heightMeters, texture: p.textureAssetId ? (await asset(p.textureAssetId)).localPath : undefined });
+      return { assets, outputAssetId: null, lastRunCost: 0 };
+    }
     case "mesh": {
       const mesh = meshNodeDataSchema.parse(request.data);
       const images = request.viewNames && mesh.provider === "tripo-h31" && (mesh as { tripoMultiview?: boolean }).tripoMultiview
@@ -217,7 +228,7 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
     case "motion": {
       if (!d.actionSentence.trim()) throw new Error("Enter an action sentence before running Motion.");
       getFalKey();
-      metadata = await runMotionJob({ directory, input: await local(inputId), data: d, progress, save: saveLocal,
+      metadata = await runMotionJob({ directory, input: await local(inputId), pose: request.poseAssetId ? (await asset(request.poseAssetId)).localPath : undefined, data: d, progress, save: saveLocal,
         video: async (reference, prompt, seed, prefix, submitted) => {
           await generate(CHARACTER_ENDPOINTS.motionVideo, buildMotionVideoRequest(await url(reference), prompt, seed), prefix, submitted);
           const video = assets.find((a) => a.name === prefix && a.kind === "video");

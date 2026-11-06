@@ -1,4 +1,5 @@
 "use client";
+import { displayEdge } from "@/lib/graph/edge-style";
 
 import {
   Background,
@@ -166,7 +167,7 @@ export function CanvasFlow() {
         data-testid="canvas-flow"
         nodeTypes={nodeTypes as NodeTypes}
         nodes={[...graph.nodes] as CarvingNode[]}
-        edges={[...graph.edges] as CarvingEdge[]}
+        edges={([...graph.edges] as CarvingEdge[]).map((edge) => displayEdge(edge, graph.nodes.find((n) => n.id === edge.target)?.type))}
         onInit={(instance) => {
           flowRef.current = instance;
           instance.setViewport(graph.viewport);

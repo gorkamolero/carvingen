@@ -12,8 +12,8 @@ import {
   VISION_MODEL_VALUES,
 } from "@/lib/fal/models";
 
-export const nodeTypeSchema = z.enum(["prompt", "image", "mesh", "viewer", "vision", "video", "multiview", "bake", "rig", "motion", "animate", "animation", "export"]);
-export const handleIdSchema = z.enum(["image-in", "image-out", "glb-in", "glb-out", "animation-in", "animation-out"]);
+export const nodeTypeSchema = z.enum(["prompt", "image", "mesh", "viewer", "vision", "video", "multiview", "bake", "rig", "posture", "motion", "animate", "animation", "export"]);
+export const handleIdSchema = z.enum(["image-in", "image-out", "glb-in", "glb-out", "animation-in", "animation-out", "pose-in", "pose-out"]);
 
 const promptVersionSnapshotSchema = z.object({
   prompt: z.string(),
@@ -156,9 +156,30 @@ export type VisionNode = Node<VisionNodeData, "vision">;
 type SharedPipelineKind = Exclude<PipelineKind, "motion">;
 export type PipelineNode = { [K in SharedPipelineKind]: Node<PipelineData, K> }[SharedPipelineKind];
 export type MotionGraphNode = Node<PipelineData, "motion">;
-export type CarvingNode = MotionGraphNode | PipelineNode | PromptNode | ImageNode | MeshNode | ViewerNode | VisionNode | VideoNode;
-export type EdgeKind = "image" | "glb" | "animation";
-export type CarvingEdge = Edge<{ kind: EdgeKind }>;
+export const postureDataSchema = z.object({
+  name: z.string().max(120).default("Posture"),
+  source: z.enum(["preset", "clip", "motion-end"]).default("preset"),
+  preset: pipelineDataSchema.shape.firstPose,
+  clipAssetId: z.string().nullable().default(null),
+  clipFrame: z.union([z.enum(["first", "last"]), z.number().int()]).default("first"),
+  referenceAssetId: z.string().nullable().default(null),
+  textureAssetId: z.string().nullable().default(null),
+  heightMeters: z.number().positive().max(100).default(1.8),
+  note: z.string().default(""),
+  poseAssetId: z.string().nullable().default(null),
+  renderAssetId: z.string().nullable().default(null),
+  stillAssetId: z.string().nullable().default(null),
+  activeJobId: z.string().nullable().default(null),
+  runStatus: z.string().nullable().default(null),
+  errorMessage: z.string().nullable().default(null),
+  collapsed: z.boolean().default(false),
+});
+export type PostureData = z.infer<typeof postureDataSchema>;
+export type PostureGraphNode = Node<PostureData, "posture">;
+export function createPostureData(): PostureData { return postureDataSchema.parse({}); }
+export type CarvingNode = PostureGraphNode | MotionGraphNode | PipelineNode | PromptNode | ImageNode | MeshNode | ViewerNode | VisionNode | VideoNode;
+export type EdgeKind = "image" | "glb" | "animation" | "pose";
+export type CarvingEdge = Edge<{ kind: EdgeKind; label?: string }>;
 
 export type ProjectGraph = {
   id: string;
