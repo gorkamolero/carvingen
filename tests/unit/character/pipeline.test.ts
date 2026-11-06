@@ -4,7 +4,7 @@ import { canConnectNodes } from "@/lib/graph/connections";
 import { parseBlenderProgress } from "@/lib/character/progress";
 import { characterInputs, resultPatch } from "@/lib/character/client";
 import { createPipelineData } from "@/lib/character/schema";
-import { createMeshNodeData, type CarvingNode, type CarvingEdge } from "@/lib/graph/types";
+import { createImageNodeData, createMeshNodeData, type CarvingNode, type CarvingEdge } from "@/lib/graph/types";
 import { makeZip } from "@/lib/character/zip";
 import boneMap from "../../../scripts/blender/bone-map.json";
 vi.mock("@fal-ai/client", () => ({ fal: { queue: { submit: vi.fn(() => { throw new Error("Paid generation is forbidden in tests"); }) } } }));
@@ -62,6 +62,14 @@ describe("character graph", () => {
     const inputs = characterInputs(mesh, [view, mesh], edges);
     expect(inputs.imageAssetIds).toEqual(["f", "b", "r"]);
     expect(inputs.viewNames).toEqual(["front", "back", "right"]);
+  });
+  it("names separate view images by wire order for Tripo multi-view", () => {
+    const image = (id: string, assetId: string): CarvingNode => ({ id, type: "image", position: { x: 0, y: 0 }, data: { ...createImageNodeData(), assetId } });
+    const mesh: CarvingNode = { id: "m", type: "mesh", position: { x: 0, y: 0 }, data: { ...createMeshNodeData(), provider: "tripo-h31", tripoMultiview: true } };
+    const nodes = [image("a", "deck"), image("b", "rail"), image("c", "bottom"), mesh];
+    const edges: CarvingEdge[] = ["a", "b", "c"].map((source) => ({ id: source, source, target: "m", sourceHandle: "image-out", targetHandle: "image-in" }));
+    expect(characterInputs(mesh, nodes, edges)).toMatchObject({ imageAssetIds: ["deck", "rail", "bottom"], viewNames: ["front", "left", "back"] });
+    expect(characterInputs(mesh, nodes, edges.slice(0, 1)).viewNames).toBeUndefined();
   });
   it("appends output history", () => {
     expect(resultPatch({ outputAssetId: "new", assets: [{ name: "model", kind: "glb", assetId: "new" }] }, { outputAssetIds: ["old"] }).outputAssetIds).toEqual(["old", "new"]);

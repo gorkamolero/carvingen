@@ -11,10 +11,17 @@ export function characterInputs(node: CarvingNode, nodes: readonly CarvingNode[]
   let viewNames: ViewName[] | undefined;
   if (node.type === "mesh" && node.data.provider === "tripo-h31" && node.data.tripoMultiview) {
     viewNames = [];
-    imageAssetIds = incoming("image-in").flatMap((n) => {
-      if (n.type !== "multiview") return getIncomingImageAssetIds(node.id, [n], edges);
-      return MULTIVIEW_ORDER.flatMap((v) => n.data.artifactAssetIds[v] ? (viewNames!.push(v), [n.data.artifactAssetIds[v]]) : []);
-    });
+    const sources = incoming("image-in");
+    if (sources.some((n) => n.type === "multiview")) {
+      imageAssetIds = sources.flatMap((n) => {
+        if (n.type !== "multiview") return getIncomingImageAssetIds(node.id, [n], edges);
+        return MULTIVIEW_ORDER.flatMap((v) => n.data.artifactAssetIds[v] ? (viewNames!.push(v), [n.data.artifactAssetIds[v]]) : []);
+      });
+    } else {
+      // Separate view images (Image or Prompt nodes) are named by wire order: front, left, back, right.
+      imageAssetIds = sources.flatMap((n) => getIncomingImageAssetIds(node.id, [n], edges).slice(0, 1));
+      if (imageAssetIds.length >= 2 && imageAssetIds.length <= 4) viewNames = MULTIVIEW_ORDER.slice(0, imageAssetIds.length) as ViewName[];
+    }
     if (viewNames.length !== imageAssetIds.length) viewNames = undefined;
   }
   const meshAssetIds = incoming("glb-in").flatMap((n) => {
