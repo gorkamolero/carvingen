@@ -81,4 +81,4 @@ for label, frame in (('first', first), ('last', last)):
     stills.append({'name': f'{label}-frame', 'kind': 'image', 'path': str(path)})
 
 result(out, [{'name': 'clip-glb', 'kind': 'glb', 'path': str(glb)}, *stills],
-    frameCount=last - first + 1, fps=fps, durationSeconds=(last - first) / fps)
+    frameCount=last - first + 1, fps=fps, durationSeconds=(last - first + 1) / fps)
