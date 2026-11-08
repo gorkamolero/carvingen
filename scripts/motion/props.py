@@ -66,8 +66,10 @@ def add_prop(path, length=1.6, deck=.3, nose_ahead=None, flip=False, reverse=Fal
         block.data.materials.append(mat)
     return {'deck': deck, 'width': width, 'length': length, 'nose': float(low[1]), 'tail': float(high[1])}
 
-def lowest_body(arm):
-    """Lowest skin that is not arm or hand: what rests on a deck while the hands may hang past its sides."""
+def lowest_body(arm, footprint=None):
+    """Lowest skin that is not arm or hand: what rests on a deck while the hands may hang past its sides.
+    With a footprint (the placed prop), only skin over the prop counts, so feet hanging past the tail do not
+    hold the body up off the deck."""
     dg = bpy.context.evaluated_depsgraph_get(); lowest = float('inf')
     for o in skin(arm):
         arm_groups = {g.index for g in o.vertex_groups if canonical(g.name).replace('Left', '').replace('Right', '').startswith(ARM_BONES)}
@@ -75,11 +77,17 @@ def lowest_body(arm):
         ev = o.evaluated_get(dg); m = ev.to_mesh()
         co = np.empty(len(m.vertices) * 3); m.vertices.foreach_get('co', co); co = co.reshape(-1, 3)[held]
         world = np.c_[co, np.ones(len(co))] @ np.array(ev.matrix_world).T
+        if footprint:
+            half = footprint['width'] / 2
+            world = world[(np.abs(world[:, 0]) <= half) & (world[:, 1] >= footprint['nose']) & (world[:, 1] <= footprint['tail'])]
         if len(world): lowest = min(lowest, float(world[:, 2].min()))
         ev.to_mesh_clear()
     return lowest
 
-def rest_on(arm, deck):
+def rest_on(arm, placed):
+    """Lower or raise the character so its body touches the deck of the placed prop (add_prop's result)."""
     bpy.context.view_layer.update()
-    arm.location.z += deck - lowest_body(arm)
+    lowest = lowest_body(arm, placed)
+    if lowest == float('inf'): raise ValueError('No part of the body is over the prop: move the prop under the character')
+    arm.location.z += placed['deck'] - lowest
     bpy.context.view_layer.update()

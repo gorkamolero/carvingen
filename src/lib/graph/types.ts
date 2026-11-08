@@ -13,7 +13,7 @@ import {
 } from "@/lib/fal/models";
 
 export const nodeTypeSchema = z.enum(["prompt", "image", "mesh", "viewer", "vision", "video", "multiview", "bake", "rig", "posture", "motion", "animate", "animation", "export"]);
-export const handleIdSchema = z.enum(["image-in", "image-out", "glb-in", "glb-out", "animation-in", "animation-out", "pose-in", "pose-out"]);
+export const handleIdSchema = z.enum(["image-in", "image-out", "glb-in", "glb-out", "animation-in", "animation-out", "pose-in", "pose-out", "prop-in"]);
 
 const promptVersionSnapshotSchema = z.object({
   prompt: z.string(),

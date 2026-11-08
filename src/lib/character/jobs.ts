@@ -276,7 +276,8 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
   }
   const glb = assets.find((a) => kind === "motion" && /^animations-motion-.*-glb$/.test(a.name)) ?? assets.find((a) => a.name === "combined-glb") ?? (kind === "animate" ? assets.find((a) => a.kind === "glb" && /animations|custom/.test(a.name) && !/basic_animations/.test(a.name)) : undefined) ?? assets.find((a) => a.kind === "glb" && /rigged|pbr|model_mesh|model-glb/.test(a.name)) ?? assets.find((a) => a.kind === "glb");
   if (glb) metadata = { ...metadata, ...inspectGlb(await readFile((await asset(glb.assetId)).localPath)) };
-  if (kind !== "multiview" && !glb) throw new Error("Provider did not return a usable mesh.");
+  // A first-frame-only Motion stops before any take, so it has a reference image and no clip.
+  if (kind !== "multiview" && !glb && !(kind === "motion" && request.firstFrameOnly)) throw new Error("Provider did not return a usable mesh.");
   if (kind === "multiview" && !assets.length) throw new Error("Provider did not return images.");
   if (["animate", "export"].includes(kind)) {
     const files = await Promise.all(assets.map(async (a, i) => ({ name: `${i}-${a.name}.${a.kind === "manifest" ? "json" : a.kind}`, data: await readFile((await asset(a.assetId)).localPath) })));

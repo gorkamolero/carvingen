@@ -49,7 +49,7 @@ if prop:
     # Added after rig.blend is saved, so later stages key and export the character alone.
     from props import add_prop, rest_on
     placed=add_prop(prop,p.get('propLengthMeters',1.6),p.get('propDeckMeters',.3),p.get('propNoseAheadMeters'),p.get('propFlip',False),p.get('propReverse',False))
-    rest_on(arm,placed['deck'])
+    rest_on(arm,placed)
     (out/'prop.json').write_text(json.dumps(placed,indent=2))
 files=render_views(out)
 result(out,[{'name':k,'kind':'image','path':v} for k,v in files.items()],nativeHeight=native,scale=s,boneCount=len(arm.data.bones),prop=placed)
