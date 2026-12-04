@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  blockoutNodeDataSchema,
   pipelineDataSchema, postureDataSchema,
   videoNodeDataSchema,
   handleIdSchema,
@@ -56,6 +57,12 @@ const nodeSchema = z.discriminatedUnion("type", [
     position: z.object({ x: z.number(), y: z.number() }),
     data: visionNodeDataSchema,
   }),
+  z.object({
+    id: z.string(),
+    type: z.literal("blockout"),
+    position: z.object({ x: z.number(), y: z.number() }),
+    data: blockoutNodeDataSchema,
+  }),
 ]);
 
 const edgeSchema = z.object({
@@ -104,6 +111,8 @@ export function parseNodeData(type: z.infer<typeof nodeTypeSchema>, dataJson: st
       return viewerNodeDataSchema.parse(data);
     case "vision":
       return visionNodeDataSchema.parse(data);
+    case "blockout":
+      return blockoutNodeDataSchema.parse(data);
   }
 }
 

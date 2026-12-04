@@ -7,6 +7,7 @@ import { PromptNode } from "@/features/canvas/nodes/PromptNode";
 import { VisionNode } from "@/features/canvas/nodes/VisionNode";
 import { ViewerNode } from "@/features/canvas/nodes/ViewerNode";
 
+import { LogBlockoutNode } from "@/features/canvas/nodes/LogBlockoutNode";
 import { MotionNode } from "@/features/canvas/nodes/MotionNode";
 
 export const nodeTypes = {
@@ -25,4 +26,5 @@ export const nodeTypes = {
   viewer: ViewerNode,
   vision: VisionNode,
   video: VideoNode,
+  blockout: LogBlockoutNode,
 } as const;

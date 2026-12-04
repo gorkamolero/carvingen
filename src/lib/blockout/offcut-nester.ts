@@ -1,0 +1,960 @@
+import { disassembleMeshByCutPlanes } from "@/lib/blockout/disassembly";
+import {
+  analyzeSingleLogBlockout,
+  estimateMeshVolume,
+  logVolumeCuIn,
+  transformMeshToInches,
+  translateTriangleMesh,
+} from "@/lib/blockout/mesh-math";
+import type {
+  CutPlaneSpec,
+  DetachedPiece,
+  DisassemblySolveResult,
+  LogSpec,
+  NestedPlacement,
+  OffcutSlab,
+  TriangleMesh,
+  Vec2,
+} from "@/lib/blockout/types";
+
+/** Tapered radius of the parent log at height vIn along the slab (0 = base, heightIn = top). */
+export function slabParentRadiusAt(slab: OffcutSlab, vIn: number): number {
+  const t = Math.max(0, Math.min(1, vIn / Math.max(slab.heightIn, 1e-6)));
+  return slab.baseRadiusIn + (slab.topRadiusIn - slab.baseRadiusIn) * t;
+}
+
+/** Half-width of the flat inside face of an offcut slab at vertical height vIn. */
+export function slabFlatHalfWidthAt(slab: OffcutSlab, vIn: number): number {
+  if (vIn < 0 || vIn > slab.heightIn) return 0;
+  if (slab.category === "Shop Spare Slab") {
+    return slab.flatHalfWidthBaseIn;
+  }
+  const r = slabParentRadiusAt(slab, vIn);
+  const d = slab.cutOffsetIn;
+  if (r <= d) return 0;
+  const chordHalf = Math.sqrt(Math.max(0, r * r - d * d));
+  if (slab.side === "FULL") {
+    return chordHalf;
+  }
+  return slab.maxHalfWidthClipIn !== null ? Math.min(chordHalf, slab.maxHalfWidthClipIn) : chordHalf;
+}
+
+/**
+ * Exact 3D curved-bark thickness of an offcut slab at flat-face coordinate (uIn, vIn).
+ * - uIn: lateral offset from slab centerline (-halfWidth .. +halfWidth)
+ * - vIn: vertical height from log base (0 .. heightIn)
+ *
+ * For a cylindrical/tapered offcut slab cut at distance `d = cutOffsetIn` from log center:
+ *   thickness(u, v) = max(0, sqrt(R(v)^2 - u^2) - d)
+ * For an auxiliary milled flitch from a secondary shop log (`side === "FULL"`):
+ *   intersects the actual signed flitch interval `[flitchMinOffsetIn, flitchMaxOffsetIn]`
+ *   with the tapered log chord `[-sqrt(R(v)^2 - u^2), +sqrt(R(v)^2 - u^2)]`!
+ */
+export function slabThicknessAt(slab: OffcutSlab, uIn: number, vIn: number): number {
+  if (vIn < 0 || vIn > slab.heightIn) return 0;
+  const halfW = slabFlatHalfWidthAt(slab, vIn);
+  if (Math.abs(uIn) > halfW + 1e-6) return 0;
+
+  if (slab.category === "Shop Spare Slab" && slab.flatBackThicknessIn !== null) {
+    return slab.flatBackThicknessIn;
+  }
+
+  const r = slabParentRadiusAt(slab, vIn);
+  const underRoot = r * r - uIn * uIn;
+  if (underRoot <= 0) return 0;
+  const radialDepth = Math.sqrt(underRoot);
+
+  if (slab.side === "FULL" && slab.flatBackThicknessIn !== null) {
+    if (
+      typeof slab.flitchMinOffsetIn === "number" &&
+      typeof slab.flitchMaxOffsetIn === "number"
+    ) {
+      const lo = Math.max(-radialDepth, slab.flitchMinOffsetIn);
+      const hi = Math.min(radialDepth, slab.flitchMaxOffsetIn);
+      return Math.max(0, hi - lo);
+    }
+    return Math.min(slab.flatBackThicknessIn, radialDepth * 2);
+  }
+
+  return Math.max(0, radialDepth - slab.cutOffsetIn);
+}
+
+/**
+ * Computes the exact curved-bark offcut slabs left over after cutting the Core out of a tapered log.
+ * - `two-sided`: 2 thick primary side offcuts (Slab A, Slab B) left over after the first 2 parallel cuts.
+ * - `four-sided`: adds 2 secondary offcuts (Slab C, Slab D) left over after the perpendicular cuts
+ *   (clipped laterally to the first-cut core half-width, because the sides were already slabbed off!).
+ */
+export function buildOffcutSlabsFromLog(
+  log: LogSpec,
+  options: {
+    firstCutHalfSpanIn: number;
+    secondCutHalfSpanIn: number;
+    kerfIn: number;
+    coreSlabCutMode: "two-sided" | "four-sided";
+    firstCutPair?: "depth" | "width";
+  },
+): OffcutSlab[] {
+  const rBase = log.baseDiameterIn / 2;
+  const rTop = log.topDiameterIn / 2;
+  const d1 = options.firstCutHalfSpanIn + options.kerfIn;
+  const d2 = options.secondCutHalfSpanIn + options.kerfIn;
+  const primaryIsWidth = (options.firstCutPair ?? "width") === "width";
+
+  const makeCurvedSlab = (
+    side: "A" | "B" | "C" | "D",
+    label: string,
+    sourceCutLabel: string,
+    category: OffcutSlab["category"],
+    cutOffsetIn: number,
+    maxHalfWidthClipIn: number | null,
+  ): OffcutSlab | null => {
+    const maxThickBase = Math.max(0, rBase - cutOffsetIn);
+    const maxThickTop = Math.max(0, rTop - cutOffsetIn);
+    if (maxThickBase < 0.75 && maxThickTop < 0.75) return null;
+
+    const rawHwBase = rBase > cutOffsetIn ? Math.sqrt(rBase * rBase - cutOffsetIn * cutOffsetIn) : 0;
+    const rawHwTop = rTop > cutOffsetIn ? Math.sqrt(rTop * rTop - cutOffsetIn * cutOffsetIn) : 0;
+
+    return {
+      id: `${log.id}-slab-${side}`,
+      logId: log.id,
+      logName: log.name,
+      label,
+      sourceCutLabel,
+      category,
+      side,
+      heightIn: log.heightIn,
+      cutOffsetIn,
+      baseRadiusIn: rBase,
+      topRadiusIn: rTop,
+      maxHalfWidthClipIn,
+      maxThicknessBaseIn: maxThickBase,
+      maxThicknessTopIn: maxThickTop,
+      flatHalfWidthBaseIn: maxHalfWidthClipIn !== null ? Math.min(rawHwBase, maxHalfWidthClipIn) : rawHwBase,
+      flatHalfWidthTopIn: maxHalfWidthClipIn !== null ? Math.min(rawHwTop, maxHalfWidthClipIn) : rawHwTop,
+      flatBackThicknessIn: null,
+    };
+  };
+
+  const slabs: OffcutSlab[] = [];
+  const slabA = makeCurvedSlab(
+    "A",
+    primaryIsWidth ? "Slab A (+Right Side Offcut)" : "Slab A (+Front Offcut)",
+    primaryIsWidth ? "Cut 1 (+Right Side) → Slab A" : "Cut 1 (+Front Face) → Slab A",
+    "Primary Side Offcut",
+    d1,
+    null,
+  );
+  const slabB = makeCurvedSlab(
+    "B",
+    primaryIsWidth ? "Slab B (-Left Side Offcut)" : "Slab B (-Back Offcut)",
+    primaryIsWidth ? "Cut 2 (-Left Side) → Slab B" : "Cut 2 (-Back Face) → Slab B",
+    "Primary Side Offcut",
+    d1,
+    null,
+  );
+  if (slabA) slabs.push(slabA);
+  if (slabB) slabs.push(slabB);
+
+  if (options.coreSlabCutMode === "four-sided") {
+    const clip = options.firstCutHalfSpanIn;
+    const slabC = makeCurvedSlab(
+      "C",
+      primaryIsWidth ? "Slab C (+Front Offcut)" : "Slab C (+Right Side Offcut)",
+      primaryIsWidth ? "Cut 3 (+Front Face) → Slab C" : "Cut 3 (+Right Side) → Slab C",
+      "Secondary Offcut",
+      d2,
+      clip,
+    );
+    const slabD = makeCurvedSlab(
+      "D",
+      primaryIsWidth ? "Slab D (-Back Offcut)" : "Slab D (-Left Side Offcut)",
+      primaryIsWidth ? "Cut 4 (-Back Face) → Slab D" : "Cut 4 (-Left Side) → Slab D",
+      "Secondary Offcut",
+      d2,
+      clip,
+    );
+    if (slabC) slabs.push(slabC);
+    if (slabD) slabs.push(slabD);
+  }
+
+  return slabs;
+}
+
+/**
+ * Slices an auxiliary shop log (Log 2, Log 3, ...) into full-width parallel flitch slabs
+ * of target thickness for Home/Shop Multi-Log builds!
+ */
+export function buildAuxiliaryLogSlabs(
+  log: LogSpec,
+  options: { targetSlabThicknessIn: number; kerfIn: number },
+): OffcutSlab[] {
+  const rBase = log.baseDiameterIn / 2;
+  const rTop = log.topDiameterIn / 2;
+  const thick = Math.max(2.5, options.targetSlabThicknessIn);
+  const step = thick + options.kerfIn;
+
+  // Split log symmetrically into flitch slabs from center outward.
+  const slabs: OffcutSlab[] = [];
+  const count = Math.max(1, Math.floor((log.baseDiameterIn - 1) / step));
+  const totalSpan = count * thick + (count - 1) * options.kerfIn;
+  const startOffset = -totalSpan / 2;
+
+  for (let i = 0; i < count; i++) {
+    const faceNear = startOffset + i * step;
+    const faceFar = faceNear + thick;
+    // Distance from centerline to the inner face determines the widest flat chord of this flitch.
+    const innerDist = Math.min(Math.abs(faceNear), Math.abs(faceFar));
+    const chordDist = faceNear < 0 && faceFar > 0 ? 0 : innerDist;
+
+    const hwBase = rBase > chordDist ? Math.sqrt(Math.max(0, rBase * rBase - chordDist * chordDist)) : 0;
+    const hwTop = rTop > chordDist ? Math.sqrt(Math.max(0, rTop * rTop - chordDist * chordDist)) : 0;
+    if (hwBase < 2) continue;
+
+    const flitchMin = Math.min(faceNear, faceFar);
+    const flitchMax = Math.max(faceNear, faceFar);
+    const maxThickBase = Math.max(0, Math.min(rBase, flitchMax) - Math.max(-rBase, flitchMin));
+    const maxThickTop = Math.max(0, Math.min(rTop, flitchMax) - Math.max(-rTop, flitchMin));
+    if (maxThickBase < 0.75 && maxThickTop < 0.75) continue;
+
+    slabs.push({
+      id: `${log.id}-flitch-${i + 1}`,
+      logId: log.id,
+      logName: log.name,
+      label: `${log.name} · Flitch ${i + 1}`,
+      sourceCutLabel: `${log.name} → Flitch Cut #${i + 1}`,
+      category: "Auxiliary Log Flitch",
+      side: "FULL",
+      heightIn: log.heightIn,
+      cutOffsetIn: chordDist,
+      baseRadiusIn: rBase,
+      topRadiusIn: rTop,
+      maxHalfWidthClipIn: null,
+      maxThicknessBaseIn: maxThickBase,
+      maxThicknessTopIn: maxThickTop,
+      flatHalfWidthBaseIn: hwBase,
+      flatHalfWidthTopIn: hwTop,
+      flatBackThicknessIn: thick,
+      flitchMinOffsetIn: flitchMin,
+      flitchMaxOffsetIn: flitchMax,
+    });
+  }
+
+  return slabs;
+}
+
+/**
+ * Generates flat milled shop-yard spare slabs for overflow appendages when the carver wants
+ * the Core to fill 100% of the main log and pull extra limbs from slabs lying around the shop!
+ */
+export function buildShopSpareSlabs(options: {
+  count: number;
+  thicknessIn: number;
+  widthIn: number;
+  heightIn: number;
+}): OffcutSlab[] {
+  const halfW = Math.max(6, options.widthIn / 2);
+  const thick = Math.max(3.5, Math.ceil(options.thicknessIn * 4) / 4);
+  const height = Math.max(36, options.heightIn);
+  const slabs: OffcutSlab[] = [];
+  for (let i = 0; i < options.count; i++) {
+    slabs.push({
+      id: `shop-spare-slab-${i + 1}`,
+      logId: "shop-spare-stock",
+      logName: "Shop Yard Spare Slabs",
+      label: `Shop Spare Slab #${i + 1}`,
+      sourceCutLabel: `Shop Yard Stock → Spare Slab #${i + 1}`,
+      category: "Shop Spare Slab",
+      side: "FULL",
+      heightIn: height,
+      cutOffsetIn: 0,
+      baseRadiusIn: halfW,
+      topRadiusIn: halfW,
+      maxHalfWidthClipIn: null,
+      maxThicknessBaseIn: thick,
+      maxThicknessTopIn: thick,
+      flatHalfWidthBaseIn: halfW,
+      flatHalfWidthTopIn: halfW,
+      flatBackThicknessIn: thick,
+      flitchMinOffsetIn: -thick / 2,
+      flitchMaxOffsetIn: thick / 2,
+    });
+  }
+  return slabs;
+}
+
+function transformPoint2D(pt: Vec2, centerU: number, centerV: number, cos: number, sin: number, mirrorX: boolean): Vec2 {
+  const lx = mirrorX ? -pt[0] : pt[0];
+  const ly = pt[1];
+  return [centerU + lx * cos - ly * sin, centerV + lx * sin + ly * cos];
+}
+
+type OccupiedSample = { u: number; v: number; thickness: number };
+
+function extractOccupiedSamples(piece: DetachedPiece): OccupiedSample[] {
+  const { cols, rows, originU, originV, cellSizeIn, thickness } = piece.heightMap;
+  const samples: OccupiedSample[] = [];
+  for (let r = 0; r < rows; r++) {
+    const v = originV + (r + 0.5) * cellSizeIn;
+    for (let c = 0; c < cols; c++) {
+      const t = thickness[r * cols + c]!;
+      if (t > 0) {
+        samples.push({ u: originU + (c + 0.5) * cellSizeIn, v, thickness: t });
+      }
+    }
+  }
+
+  // Also sample every corner and edge midpoint of the printed `trimTailOutline` at full root thickness
+  // AND every vertex of the printed `roughBlankOutline` so NO printed corner can ever violate curved-bark clearance!
+  const tailThickness = Math.max(1.2, piece.maxThicknessIn * 0.92);
+  const sampleLocalThickness = (u: number, v: number, fallback: number): number => {
+    const c = Math.max(0, Math.min(cols - 1, Math.floor((u - originU) / cellSizeIn)));
+    const r = Math.max(0, Math.min(rows - 1, Math.floor((v - originV) / cellSizeIn)));
+    const local = thickness[r * cols + c]!;
+    return local > 0 ? local : fallback;
+  };
+
+  if (piece.trimTailOutline.length >= 3) {
+    const n = piece.trimTailOutline.length;
+    for (let i = 0; i < n; i++) {
+      const a = piece.trimTailOutline[i]!;
+      const b = piece.trimTailOutline[(i + 1) % n]!;
+      samples.push({ u: a[0], v: a[1], thickness: tailThickness });
+      samples.push({ u: (a[0] + b[0]) * 0.5, v: (a[1] + b[1]) * 0.5, thickness: tailThickness });
+    }
+  }
+
+  if (piece.roughBlankOutline.length >= 3) {
+    const n = piece.roughBlankOutline.length;
+    for (let i = 0; i < n; i++) {
+      const a = piece.roughBlankOutline[i]!;
+      samples.push({ u: a[0], v: a[1], thickness: sampleLocalThickness(a[0], a[1], 0.25) });
+    }
+  }
+
+  return samples;
+}
+
+/**
+ * 2.5D Curved-Bark Offcut Slab Nesting Solver:
+ * - Packs pieces largest-first onto available slabs.
+ * - Verifies BOTH:
+ *     1) 2D non-overlap (with `kerfIn` clearance between pieces) on a 0.5" slab occupancy grid, AND
+ *     2) 3D curved-bark depth: at every occupied cell (u, v) of the piece,
+ *        `slabThicknessAt(slab, u, v) >= pieceThickness(u, v) + safetyMarginIn`!
+ */
+export function nestPiecesOntoSlabs(
+  pieces: DetachedPiece[],
+  slabs: OffcutSlab[],
+  options: { kerfIn: number; safetyMarginIn: number; allowMirror?: boolean },
+): NestedPlacement[] {
+  const kerf = options.kerfIn;
+  const safety = options.safetyMarginIn;
+  const allowMirror = options.allowMirror ?? false;
+
+  const gridCell = 0.35;
+  const kerfPadCells = Math.max(1, Math.ceil(kerf / gridCell));
+
+  type SlabGrid = {
+    slab: OffcutSlab;
+    halfWMax: number;
+    cols: number;
+    rows: number;
+    /** 0 = free, 1 = occupied by piece, 2 = kerf buffer around piece */
+    occupied: Uint8Array;
+    usedCells: number;
+  };
+
+  const grids: SlabGrid[] = slabs.map((slab) => {
+    const halfWMax = Math.max(slab.flatHalfWidthBaseIn, slab.flatHalfWidthTopIn, 1);
+    const cols = Math.max(2, Math.ceil((halfWMax * 2) / gridCell));
+    const rows = Math.max(2, Math.ceil(slab.heightIn / gridCell));
+    return {
+      slab,
+      halfWMax,
+      cols,
+      rows,
+      occupied: new Uint8Array(cols * rows),
+      usedCells: 0,
+    };
+  });
+
+  // Sort pieces largest thickness & area first for high packing yield.
+  const ordered = [...pieces].sort(
+    (a, b) => b.maxThicknessIn * b.flatLengthIn - a.maxThicknessIn * a.flatLengthIn,
+  );
+
+  // Orientations to try (every 30° around full 360° so curled tentacles tuck into curves cleanly!)
+  const angles = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+  const mirrorModes = allowMirror ? [false, true] : [false];
+
+  const resultsById = new Map<string, NestedPlacement>();
+
+  for (const piece of ordered) {
+    const samples = extractOccupiedSamples(piece);
+    if (samples.length === 0) {
+      resultsById.set(piece.id, {
+        pieceId: piece.id,
+        pieceIndex: piece.index,
+        label: piece.label,
+        slabId: null,
+        slabLabel: "Unassigned",
+        logId: null,
+        logName: "-",
+        centerUIn: 0,
+        centerVIn: 0,
+        rotationDeg: 0,
+        mirrored: false,
+        fits: false,
+        minThicknessClearanceIn: 0,
+        maxThicknessDeficitIn: 0,
+        pieceMaxThicknessIn: piece.maxThicknessIn,
+        slabMaxThicknessUsedIn: 0,
+        placedOutline: [],
+        placedRoughOutline: [],
+        placedTrimTail: [],
+        placedMatingEdge: [],
+        sourceCutLabel: "Unassigned",
+        trimAllowanceIn: piece.trimAllowanceIn,
+        failureReason: "Empty piece geometry",
+      });
+      continue;
+    }
+
+    type PlacementCandidate = {
+      grid: SlabGrid;
+      centerU: number;
+      centerV: number;
+      deg: number;
+      mirrored: boolean;
+      minClearance: number;
+      maxSlabUsed: number;
+      score: number;
+      hitCells: number[];
+    };
+    let bestCandidate = null as PlacementCandidate | null;
+
+    let closestFailureReason = "No slab has enough curved-bark thickness or flat area";
+    let smallestDeficit = Infinity;
+
+    for (const grid of grids) {
+      const slab = grid.slab;
+      const slabPeakThick = Math.max(slab.maxThicknessBaseIn, slab.maxThicknessTopIn);
+      if (slabPeakThick + 1e-3 < piece.maxThicknessIn + safety) {
+        const deficit = piece.maxThicknessIn + safety - slabPeakThick;
+        if (deficit < smallestDeficit) {
+          smallestDeficit = deficit;
+          closestFailureReason = `Piece needs ${(piece.maxThicknessIn + safety).toFixed(1)}" depth; ${slab.label} max is ${slabPeakThick.toFixed(1)}" (-${deficit.toFixed(1)}")`;
+        }
+        continue;
+      }
+
+      for (const mirrored of mirrorModes) {
+        for (const deg of angles) {
+          const rad = (deg * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+
+          // Pre-rotate samples & find rotated bounding box.
+          let minRu = Infinity, maxRu = -Infinity, minRv = Infinity, maxRv = -Infinity;
+          const rotSamples: OccupiedSample[] = new Array(samples.length);
+          for (let i = 0; i < samples.length; i++) {
+            const s = samples[i]!;
+            const lx = mirrored ? -s.u : s.u;
+            const ru = lx * cos - s.v * sin;
+            const rv = lx * sin + s.v * cos;
+            rotSamples[i] = { u: ru, v: rv, thickness: s.thickness };
+            if (ru < minRu) minRu = ru;
+            if (ru > maxRu) maxRu = ru;
+            if (rv < minRv) minRv = rv;
+            if (rv > maxRv) maxRv = rv;
+          }
+
+          const rotW = maxRu - minRu;
+          const rotH = maxRv - minRv;
+          if (rotH > slab.heightIn - 0.5 || rotW > grid.halfWMax * 2 - 0.25) {
+            continue;
+          }
+
+          const stepU = 1.0;
+          const stepV = 1.25;
+          const vMin = Math.max(0.25 - minRv, 0.25);
+          const vMax = slab.heightIn - 0.25 - maxRv;
+          const uMin = -grid.halfWMax + 0.25 - minRu;
+          const uMax = grid.halfWMax - 0.25 - maxRu;
+
+          for (let cv = vMin; cv <= vMax + 1e-4; cv += stepV) {
+            for (let cu = uMin; cu <= uMax + 1e-4; cu += stepU) {
+              let valid = true;
+              let minClearance = Infinity;
+              let maxSlabUsed = 0;
+              let localWorstDeficit = 0;
+              const hitCells: number[] = [];
+
+              for (let i = 0; i < rotSamples.length; i++) {
+                const rs = rotSamples[i]!;
+                const su = cu + rs.u;
+                const sv = cv + rs.v;
+
+                // 1) Slab boundary + exact 3D curved-bark thickness check (strictly >= 0 clearance!)
+                const availThick = slabThicknessAt(slab, su, sv);
+                const clearance = availThick - (rs.thickness + safety);
+                if (clearance < 0) {
+                  valid = false;
+                  const def = -clearance;
+                  if (def > localWorstDeficit) localWorstDeficit = def;
+                  break;
+                }
+                if (clearance < minClearance) minClearance = clearance;
+                if (availThick > maxSlabUsed) maxSlabUsed = availThick;
+
+                // 2) 2D non-overlap check on slab grid
+                const col = Math.floor((su + grid.halfWMax) / gridCell);
+                const row = Math.floor(sv / gridCell);
+                if (col < 0 || col >= grid.cols || row < 0 || row >= grid.rows) {
+                  valid = false;
+                  break;
+                }
+                const cellIdx = row * grid.cols + col;
+                if (grid.occupied[cellIdx] !== 0) {
+                  valid = false;
+                  break;
+                }
+                hitCells.push(cellIdx);
+              }
+
+              if (!valid) {
+                if (localWorstDeficit > 0 && localWorstDeficit < smallestDeficit) {
+                  smallestDeficit = localWorstDeficit;
+                  closestFailureReason = `Curved bark too shallow by ${localWorstDeficit.toFixed(1)}" on ${slab.label}`;
+                }
+                continue;
+              }
+
+              // Score: prefer packing tightly toward base (low v, where log is thickest) & closer to centerline (high clearance),
+              // and prefer slabs that already have pieces or lower index so slabs pack neatly.
+              const score = -cv * 2.0 - Math.abs(cu) * 0.4 + Math.min(minClearance, 2.0) * 1.5;
+              if (!bestCandidate || score > bestCandidate.score) {
+                bestCandidate = {
+                  grid,
+                  centerU: cu,
+                  centerV: cv,
+                  deg,
+                  mirrored,
+                  minClearance,
+                  maxSlabUsed,
+                  score,
+                  hitCells,
+                };
+              }
+            }
+          }
+        }
+      }
+
+      // If we already found a strong fit on this slab, stop searching later slabs (pack Slab A -> Slab B cleanly).
+      if (bestCandidate && bestCandidate.grid === grid) {
+        break;
+      }
+    }
+
+    if (bestCandidate) {
+      const { grid, centerU, centerV, deg, mirrored, minClearance, maxSlabUsed, hitCells } = bestCandidate;
+      // Mark piece cells + kerf buffer on the chosen slab grid.
+      for (const idx of hitCells) {
+        const r = Math.floor(idx / grid.cols);
+        const c = idx % grid.cols;
+        grid.occupied[idx] = 1;
+        for (let dr = -kerfPadCells; dr <= kerfPadCells; dr++) {
+          const rr = r + dr;
+          if (rr < 0 || rr >= grid.rows) continue;
+          for (let dc = -kerfPadCells; dc <= kerfPadCells; dc++) {
+            const cc = c + dc;
+            if (cc < 0 || cc >= grid.cols) continue;
+            const nIdx = rr * grid.cols + cc;
+            if (grid.occupied[nIdx] === 0) {
+              grid.occupied[nIdx] = 2;
+            }
+          }
+        }
+      }
+      grid.usedCells += hitCells.length;
+
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+
+      resultsById.set(piece.id, {
+        pieceId: piece.id,
+        pieceIndex: piece.index,
+        label: piece.label,
+        slabId: grid.slab.id,
+        slabLabel: grid.slab.label,
+        logId: grid.slab.logId,
+        logName: grid.slab.logName,
+        centerUIn: centerU,
+        centerVIn: centerV,
+        rotationDeg: deg,
+        mirrored,
+        fits: true,
+        minThicknessClearanceIn: Math.max(0, minClearance),
+        maxThicknessDeficitIn: 0,
+        pieceMaxThicknessIn: piece.maxThicknessIn,
+        slabMaxThicknessUsedIn: maxSlabUsed,
+        placedOutline: piece.flatOutline.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
+        placedRoughOutline: piece.roughBlankOutline.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
+        placedTrimTail: piece.trimTailOutline.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
+        placedMatingEdge: piece.matingEdgeFlat.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
+        sourceCutLabel: grid.slab.sourceCutLabel,
+        trimAllowanceIn: piece.trimAllowanceIn,
+        failureReason: null,
+      });
+    } else {
+      resultsById.set(piece.id, {
+        pieceId: piece.id,
+        pieceIndex: piece.index,
+        label: piece.label,
+        slabId: null,
+        slabLabel: "Overflow (Does Not Fit)",
+        logId: null,
+        logName: "-",
+        centerUIn: 0,
+        centerVIn: 0,
+        rotationDeg: 0,
+        mirrored: false,
+        fits: false,
+        minThicknessClearanceIn: -(Number.isFinite(smallestDeficit) ? smallestDeficit : piece.maxThicknessIn),
+        maxThicknessDeficitIn: Number.isFinite(smallestDeficit) ? smallestDeficit : piece.maxThicknessIn,
+        pieceMaxThicknessIn: piece.maxThicknessIn,
+        slabMaxThicknessUsedIn: 0,
+        placedOutline: [],
+        placedRoughOutline: [],
+        placedTrimTail: [],
+        placedMatingEdge: [],
+        sourceCutLabel: "Overflow — Needs Thicker/Extra Log",
+        trimAllowanceIn: piece.trimAllowanceIn,
+        failureReason: closestFailureReason,
+      });
+    }
+  }
+
+  return pieces.map((p) => resultsById.get(p.id)!);
+}
+
+/**
+ * Evaluates a specific sculpture scale (inches per normalized unit) for Disassembly + Offcut Slab Nesting:
+ *  1) Splits the full sculpture at `scaleInPerUnit` into Core + N detached appendages.
+ *  2) Verifies whether the Core fits inside the primary log's center slab.
+ *  3) Builds exact curved-bark offcut slabs (from primary log + optional extra shop logs).
+ *  4) Runs the 2.5D curved-bark offcut nesting solver across all detached appendages.
+ */
+export function evaluateDisassemblyAtScale(
+  normalizedMesh: TriangleMesh,
+  cutPlanes: CutPlaneSpec[],
+  options: {
+    primaryLog: LogSpec;
+    extraLogs?: LogSpec[];
+    extraSlabs?: OffcutSlab[];
+    scaleInPerUnit: number;
+    rotationDeg: number;
+    firstCutPair: "depth" | "width";
+    coreSlabCutMode: "two-sided" | "four-sided";
+    kerfIn: number;
+    safetyMarginIn: number;
+    trimAllowanceIn?: number;
+    cropBottomPct?: number;
+    cropTopPct?: number;
+    sliceHeightsIn?: number[];
+  },
+): DisassemblySolveResult {
+  const fullInInches = transformMeshToInches(normalizedMesh, {
+    rotationDeg: options.rotationDeg,
+    scaleInPerUnit: options.scaleInPerUnit,
+    cropBottomPct: options.cropBottomPct,
+    cropTopPct: options.cropTopPct,
+  });
+
+  const rawDisassembly = disassembleMeshByCutPlanes(fullInInches, cutPlanes, {
+    scaleInPerUnit: options.scaleInPerUnit,
+    rotationDeg: options.rotationDeg,
+    trimAllowanceIn: options.trimAllowanceIn,
+    cropBottomPct: options.cropBottomPct,
+    cropTopPct: options.cropTopPct,
+    originalNormalizedBounds: normalizedMesh.bounds,
+  });
+
+  // Apply ONE explicit stock-frame transform so the retained core sits centered at (X = 0, Z = 0, minY = 0)
+  // AND every detached piece, footprint, cut plane, stage mesh, and ortho export uses the EXACT same coordinates!
+  // This mathematically guarantees the first parallel cuts never slice into retained core wood.
+  const coreB = rawDisassembly.coreMesh.bounds;
+  const shiftX = rawDisassembly.coreMesh.triangleCount > 0 ? -(coreB.minX + coreB.maxX) / 2 : 0;
+  const shiftY = rawDisassembly.coreMesh.triangleCount > 0 ? -coreB.minY : 0;
+  const shiftZ = rawDisassembly.coreMesh.triangleCount > 0 ? -(coreB.minZ + coreB.maxZ) / 2 : 0;
+
+  const shiftPt = (pt: [number, number, number]): [number, number, number] => [
+    pt[0] + shiftX,
+    pt[1] + shiftY,
+    pt[2] + shiftZ,
+  ];
+  const shiftedCoreMesh = translateTriangleMesh(rawDisassembly.coreMesh, shiftX, shiftY, shiftZ);
+  const shiftedFootprints = rawDisassembly.footprints.map((fp) => ({
+    ...fp,
+    centroidIn: shiftPt(fp.centroidIn),
+    outlineWorldIn: fp.outlineWorldIn.map(shiftPt),
+  }));
+  const shiftedPieces = rawDisassembly.pieces.map((piece, idx) => ({
+    ...piece,
+    worldMesh: translateTriangleMesh(piece.worldMesh, shiftX, shiftY, shiftZ),
+    worldCenterIn: shiftPt(piece.worldCenterIn),
+    footprint: shiftedFootprints[idx] ?? {
+      ...piece.footprint,
+      centroidIn: shiftPt(piece.footprint.centroidIn),
+      outlineWorldIn: piece.footprint.outlineWorldIn.map(shiftPt),
+    },
+  }));
+  const disassembly = {
+    ...rawDisassembly,
+    coreMesh: shiftedCoreMesh,
+    pieces: shiftedPieces,
+    footprints: shiftedFootprints,
+    assembledBoundsIn: {
+      minX: rawDisassembly.assembledBoundsIn.minX + shiftX,
+      maxX: rawDisassembly.assembledBoundsIn.maxX + shiftX,
+      minY: rawDisassembly.assembledBoundsIn.minY + shiftY,
+      maxY: rawDisassembly.assembledBoundsIn.maxY + shiftY,
+      minZ: rawDisassembly.assembledBoundsIn.minZ + shiftZ,
+      maxZ: rawDisassembly.assembledBoundsIn.maxZ + shiftZ,
+      width: rawDisassembly.assembledBoundsIn.width,
+      height: rawDisassembly.assembledBoundsIn.height,
+      depth: rawDisassembly.assembledBoundsIn.depth,
+    },
+  };
+
+  // Analyze the Core inside the primary log (already in the exact stock frame!).
+  const coreHeightIn = Math.max(disassembly.coreMesh.bounds.height, 0.1);
+  const { analysis: coreAnalysis } = analyzeSingleLogBlockout(disassembly.coreMesh, {
+    log: options.primaryLog,
+    firstCutPair: options.firstCutPair,
+    kerfIn: options.kerfIn,
+    safetyMarginIn: options.safetyMarginIn,
+    rotationMode: "manual",
+    manualRotationDeg: 0, // already rotated & centered!
+    lockedTargetHeightIn: coreHeightIn,
+    sliceHeightsIn: options.sliceHeightsIn,
+  });
+  coreAnalysis.rotationDeg = options.rotationDeg;
+
+  const primarySlabs = buildOffcutSlabsFromLog(options.primaryLog, {
+    firstCutHalfSpanIn: coreAnalysis.firstCut.positiveOffsetIn,
+    secondCutHalfSpanIn: coreAnalysis.secondCut.positiveOffsetIn,
+    kerfIn: options.kerfIn,
+    coreSlabCutMode: options.coreSlabCutMode,
+    firstCutPair: options.firstCutPair,
+  });
+
+  // Add auxiliary shop log flitch slabs in Multi-Log Mode!
+  const maxPieceThick = disassembly.pieces.reduce((m, p) => Math.max(m, p.maxThicknessIn), 3.5);
+  const targetAuxThick = Math.max(3.5, maxPieceThick + options.safetyMarginIn + 0.5);
+  const extraSlabs = [
+    ...(options.extraLogs ?? []).flatMap((extraLog) =>
+      buildAuxiliaryLogSlabs(extraLog, {
+        targetSlabThicknessIn: targetAuxThick,
+        kerfIn: options.kerfIn,
+      }),
+    ),
+    ...(options.extraSlabs ?? []),
+  ];
+
+  const allSlabs = [...primarySlabs, ...extraSlabs];
+  const placements = nestPiecesOntoSlabs(disassembly.pieces, allSlabs, {
+    kerfIn: options.kerfIn,
+    safetyMarginIn: options.safetyMarginIn,
+  });
+
+  // Only keep shop spare slabs that actually received at least one nested piece!
+  const usedSlabIds = new Set(placements.map((p) => p.slabId).filter(Boolean));
+  const keptSlabs = allSlabs.filter(
+    (s) => s.category !== "Shop Spare Slab" || usedSlabIds.has(s.id),
+  );
+
+  const enabledCutCount = cutPlanes.filter((cp) => cp.enabled).length;
+  const allCutsResolved =
+    (disassembly.failedCutIds?.length ?? 0) === 0 &&
+    (enabledCutCount === 0 || disassembly.pieces.length > 0);
+  const fittingPieceCount = placements.filter((p) => p.fits).length;
+  const totalPieceCount = placements.length;
+  const allPiecesFit =
+    coreAnalysis.fitsInsideLog && allCutsResolved && fittingPieceCount === totalPieceCount;
+
+  const totalLogVol =
+    logVolumeCuIn(options.primaryLog) +
+    (options.extraLogs ?? []).reduce((sum, l) => sum + logVolumeCuIn(l), 0);
+  const totalSculptureVol =
+    estimateMeshVolume(disassembly.coreMesh) +
+    disassembly.pieces.reduce((sum, p) => sum + estimateMeshVolume(p.worldMesh), 0);
+  const woodUtilizationPct = Math.min(100, (totalSculptureVol / Math.max(totalLogVol, 1e-6)) * 100);
+
+  const b = fullInInches.bounds;
+  return {
+    scaleInPerUnit: options.scaleInPerUnit,
+    rotationDeg: options.rotationDeg,
+    finishedHeightIn: b.height,
+    finishedWidthIn: b.width,
+    finishedDepthIn: b.depth,
+    maxSpanIn: Math.max(b.height, b.width, b.depth),
+    coreAnalysis,
+    disassembly,
+    slabs: keptSlabs,
+    placements,
+    allPiecesFit,
+    fittingPieceCount,
+    totalPieceCount,
+    woodUtilizationPct,
+  };
+}
+
+/**
+ * Max-Scale Solver for Chris Foltz Multi-Piece Disassembly:
+ * Finds the MAXIMUM blown-up sculpture scale where:
+ *   - Core fits cleanly inside the primary log's center slab, AND
+ *   - ALL N detached appendages pass 2.5D curved-bark offcut slab nesting!
+ */
+export function solveMaxDisassemblyScale(
+  normalizedMesh: TriangleMesh,
+  cutPlanes: CutPlaneSpec[],
+  options: {
+    primaryLog: LogSpec;
+    extraLogs?: LogSpec[];
+    firstCutPair: "depth" | "width";
+    coreSlabCutMode: "two-sided" | "four-sided";
+    kerfIn: number;
+    safetyMarginIn: number;
+    trimAllowanceIn?: number;
+    rotationMode: "auto" | "manual";
+    manualRotationDeg: number;
+    scaleOverride?: number | null;
+    /**
+     * When true (default shop workflow), maximizes the Core to fill 100% of the main log,
+     * fills Slab A/B first, and pulls Shop Spare Slabs from the yard for any remaining overflow pieces!
+     */
+    allowSpareSlabs?: boolean;
+    cropBottomPct?: number;
+    cropTopPct?: number;
+    sliceHeightsIn?: number[];
+  },
+): DisassemblySolveResult {
+  const rotationDeg = options.rotationMode === "manual" ? options.manualRotationDeg : 0;
+
+  const evaluateWithOptionalSpares = (scaleInPerUnit: number): DisassemblySolveResult => {
+    const base = evaluateDisassemblyAtScale(normalizedMesh, cutPlanes, {
+      ...options,
+      rotationDeg,
+      scaleInPerUnit,
+    });
+    if (!options.allowSpareSlabs || base.allPiecesFit || !base.coreAnalysis.fitsInsideLog) {
+      return base;
+    }
+    const overflow = base.placements.filter((p) => !p.fits);
+    if (overflow.length === 0) return base;
+
+    const maxOverflowThick = overflow.reduce(
+      (m, p) => Math.max(m, p.pieceMaxThicknessIn),
+      3.0,
+    );
+    const maxOverflowPiece = base.disassembly.pieces.reduce(
+      (m, p) => Math.max(m, p.roughLengthIn, p.flatWidthIn),
+      24,
+    );
+    const spareWidth = Math.max(18, Math.min(24, Math.ceil(maxOverflowPiece * 0.75)));
+    const spareHeight = Math.max(48, Math.ceil(options.primaryLog.heightIn), Math.ceil(maxOverflowPiece + 4));
+    const spareSlabs = buildShopSpareSlabs({
+      count: Math.max(2, Math.ceil(overflow.length / 2) + 1),
+      thicknessIn: maxOverflowThick + options.safetyMarginIn + 0.5,
+      widthIn: spareWidth,
+      heightIn: spareHeight,
+    });
+    return evaluateDisassemblyAtScale(normalizedMesh, cutPlanes, {
+      ...options,
+      rotationDeg,
+      scaleInPerUnit,
+      extraSlabs: spareSlabs,
+    });
+  };
+
+  if (options.scaleOverride && options.scaleOverride > 0) {
+    return evaluateWithOptionalSpares(options.scaleOverride);
+  }
+
+  // First find the theoretical upper bound where just the Core fits the primary log.
+  const unitDis = disassembleMeshByCutPlanes(
+    transformMeshToInches(normalizedMesh, {
+      rotationDeg,
+      scaleInPerUnit: 1,
+      cropBottomPct: options.cropBottomPct,
+      cropTopPct: options.cropTopPct,
+    }),
+    cutPlanes,
+    {
+      scaleInPerUnit: 1,
+      rotationDeg,
+      cropBottomPct: options.cropBottomPct,
+      cropTopPct: options.cropTopPct,
+      originalNormalizedBounds: normalizedMesh.bounds,
+    },
+  );
+
+  // Use core's max scale inside the primary log as upper bound for full-log sizing or binary search.
+  const coreFit = analyzeSingleLogBlockout(unitDis.coreMesh, {
+    log: options.primaryLog,
+    firstCutPair: options.firstCutPair,
+    kerfIn: options.kerfIn,
+    safetyMarginIn: options.safetyMarginIn,
+    rotationMode: "manual",
+    manualRotationDeg: 0,
+    lockedTargetHeightIn: null,
+  });
+
+  // Note: coreUnitHeight can be smaller than full sculpture height (e.g. tentacles reach ABOVE core head!),
+  // so `coreFit.analysis.scaleInPerUnit` is ALREADY the exact sculpture scale where Core hits the log ceiling/radius!
+  const hiScale = Math.max(8, coreFit.analysis.scaleInPerUnit);
+  const loScale = Math.max(6, hiScale * 0.35);
+
+  // Full-log shop workflow (`allowSpareSlabs: true`): ALWAYS fill 100% of the main log with the Core,
+  // pack Slab A/B first, and pull spare yard slabs for any overflow pieces!
+  const topTrial = evaluateWithOptionalSpares(hiScale);
+  if (topTrial.allPiecesFit) {
+    return topTrial;
+  }
+
+  // Binary search (7 iterations -> ~0.8% precision, super fast <120ms).
+  let lo = loScale;
+  let hi = hiScale;
+  let bestPassing: DisassemblySolveResult | null = null;
+
+  for (let iter = 0; iter < 7; iter++) {
+    const mid = (lo + hi) / 2;
+    const trial = evaluateDisassemblyAtScale(normalizedMesh, cutPlanes, {
+      ...options,
+      rotationDeg,
+      scaleInPerUnit: mid,
+    });
+    if (trial.allPiecesFit) {
+      bestPassing = trial;
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  if (bestPassing) {
+    return bestPassing;
+  }
+
+  // Fallback: return lowest scale with clear per-piece failure diagnostics.
+  return evaluateDisassemblyAtScale(normalizedMesh, cutPlanes, {
+    ...options,
+    rotationDeg,
+    scaleInPerUnit: loScale,
+  });
+}

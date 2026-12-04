@@ -1,5 +1,11 @@
+import {
+  blockoutNodeDataSchema,
+  createBlockoutNodeData,
+  type BlockoutNodeData,
+} from "@/lib/blockout/types";
 import { pipelineDataSchema, tripoOptionsSchema, type PipelineData, type PipelineKind } from "@/lib/character/schema";
-export { pipelineDataSchema };
+export { blockoutNodeDataSchema, createBlockoutNodeData, pipelineDataSchema };
+export type { BlockoutNodeData };
 import type { Edge, Node, Viewport } from "@xyflow/react";
 import { z } from "zod";
 
@@ -12,7 +18,7 @@ import {
   VISION_MODEL_VALUES,
 } from "@/lib/fal/models";
 
-export const nodeTypeSchema = z.enum(["prompt", "image", "mesh", "viewer", "vision", "video", "multiview", "bake", "rig", "posture", "motion", "animate", "animation", "export"]);
+export const nodeTypeSchema = z.enum(["prompt", "image", "mesh", "viewer", "vision", "video", "multiview", "bake", "rig", "posture", "motion", "animate", "animation", "export", "blockout"]);
 export const handleIdSchema = z.enum(["image-in", "image-out", "glb-in", "glb-out", "animation-in", "animation-out", "pose-in", "pose-out", "prop-in"]);
 
 const promptVersionSnapshotSchema = z.object({
@@ -179,7 +185,8 @@ export const postureDataSchema = z.object({
 export type PostureData = z.infer<typeof postureDataSchema>;
 export type PostureGraphNode = Node<PostureData, "posture">;
 export function createPostureData(): PostureData { return postureDataSchema.parse({}); }
-export type CarvingNode = PostureGraphNode | MotionGraphNode | PipelineNode | PromptNode | ImageNode | MeshNode | ViewerNode | VisionNode | VideoNode;
+export type BlockoutNode = Node<BlockoutNodeData, "blockout">;
+export type CarvingNode = PostureGraphNode | MotionGraphNode | PipelineNode | PromptNode | ImageNode | MeshNode | ViewerNode | VisionNode | VideoNode | BlockoutNode;
 export type EdgeKind = "image" | "glb" | "animation" | "pose";
 export type CarvingEdge = Edge<{ kind: EdgeKind; label?: string }>;
 

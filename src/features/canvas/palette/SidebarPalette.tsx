@@ -40,6 +40,14 @@ const Icons = {
       <circle cx="12" cy="12" r="1.8" fill="currentColor" />
     </svg>
   ),
+  // Log Blockout = tapered log cylinder with parallel chainsaw cut lines
+  blockout: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="square" strokeLinejoin="miter" aria-hidden>
+      <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+      <path d="M5 5.5 L4 18.5 C4 20 7.6 21 12 21 C16.4 21 20 20 20 18.5 L19 5.5" />
+      <path d="M9 3.5 L9 20.8 M15 3.5 L15 20.8" strokeDasharray="2 2" />
+    </svg>
+  ),
 } as const;
 
 const paletteItems: PaletteItem[] = [
@@ -48,6 +56,7 @@ const paletteItems: PaletteItem[] = [
   { type: "prompt", label: "Prompt", accent: "bg-[#ffd400]", hoverTint: "hover:bg-[#fff7bf]", Icon: Icons.prompt },
   { type: "vision", label: "Vision", accent: "bg-[#ff8a3d]", hoverTint: "hover:bg-[#ffe8d5]", Icon: Icons.vision },
   { type: "mesh", label: "Mesh", accent: "bg-[#3e8cff]", hoverTint: "hover:bg-[#dce9ff]", Icon: Icons.mesh },
+  { type: "blockout", label: "Log Blockout", accent: "bg-[#ff9f1c]", hoverTint: "hover:bg-[#ffecd1]", Icon: Icons.blockout },
   ...(["multiview", "bake", "rig", "motion", "animate", "animation", "export", "viewer"] as const).map((type) => ({
     type, label: ({ multiview: "Multi-view", bake: "Bake", rig: "Rig", motion: "Motion", animate: "Animate", animation: "Clip upload", export: "Export", viewer: "Viewer" })[type],
     accent: "bg-[#ffd400]", hoverTint: "hover:bg-[#fff7bf]",

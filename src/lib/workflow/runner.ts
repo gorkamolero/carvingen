@@ -17,6 +17,7 @@ import { buildVisionRequest, extractVisionAnswer, pickVisionSlug } from "@/lib/f
 import { getHandleKind } from "@/lib/graph/connections";
 import { validateProjectGraph } from "@/lib/graph/serialization";
 import {
+  createBlockoutNodeData,
   createImageNodeData,
   createMeshNodeData,
   createPromptNodeData,
@@ -51,7 +52,7 @@ const workflowAssetSchema = z.object({
 
 const workflowNodeSchema = z.object({
   id: z.string().min(1).optional(),
-  type: z.enum(["image", "prompt", "vision", "video", "mesh", "viewer", "multiview", "bake", "rig", "motion", "animate", "animation", "export"]),
+  type: z.enum(["image", "prompt", "vision", "video", "mesh", "viewer", "multiview", "bake", "rig", "motion", "animate", "animation", "export", "blockout"]),
   position: positionSchema.default({ x: 0, y: 0 }),
   asset: z.string().optional(),
   data: z.record(z.string(), z.unknown()).optional().default({}),
@@ -190,6 +191,13 @@ export async function runWorkflow(workflow: WorkflowDefinition, options: Workflo
   const cwd = options.cwd ?? process.cwd();
   const dryRun = options.dryRun ?? false;
 
+  // Reject non-runnable nodes up front before performing any asset uploads or project writes.
+  for (const node of workflow.nodes) {
+    if (node.run && ["image", "animation", "viewer", "blockout"].includes(node.type)) {
+      throw new ApiError(400, `${node.type} is not runnable`);
+    }
+  }
+
   const assetsById = dryRun
     ? createDryRunAssets(workflow.assets, publicUrl)
     : await uploadWorkflowAssets(workflow.assets, cwd, { falStorageInputs: options.falStorageInputs ?? false });
@@ -209,7 +217,7 @@ export async function runWorkflow(workflow: WorkflowDefinition, options: Workflo
   const ordered = topologicalSort(workflow);
   if (dryRun) {
     const planned = ordered.filter((n) => n.run).map((n) => graph.nodes.find((g) => g.id === n.id)!);
-    for (const node of planned) { if (["image", "animation", "viewer"].includes(node.type!)) throw new ApiError(400, `${node.type} is not runnable`); }
+    for (const node of planned) { if (["image", "animation", "viewer", "blockout"].includes(node.type!)) throw new ApiError(400, `${node.type} is not runnable`); }
     for (const node of planned) {
       if (node.type !== "animate") continue;
       const source = graph.nodes.find((n) => graph.edges.some((e) => e.source === n.id && e.target === node.id && e.targetHandle === "glb-in"));
@@ -351,6 +359,13 @@ function createWorkflowNode(input: {
         type: "viewer",
         position,
         data: { ...createViewerNodeData(), ...definition.data },
+      } satisfies CarvingNode;
+    case "blockout":
+      return {
+        id: nodeId,
+        type: "blockout",
+        position,
+        data: createBlockoutNodeData(definition.data as Partial<import("@/lib/graph/types").BlockoutNodeData>),
       } satisfies CarvingNode;
   }
 }

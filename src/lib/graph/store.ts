@@ -8,7 +8,9 @@ import { createPipelineData, PIPELINE_KINDS, type PipelineData } from "@/lib/cha
 import { canConnectNodes, getHandleKind } from "@/lib/graph/connections";
 import { markDownstreamInputsChanged } from "@/lib/graph/inputs-changed";
 import {
+  createBlockoutNodeData,
   createVideoNodeData, createPostureData, type PostureData,
+  type BlockoutNodeData,
   type VideoNodeData,
   createImageNodeData,
   createMeshNodeData,
@@ -109,6 +111,10 @@ function createNode(nodeType: CarvingNode["type"], position: { x: number; y: num
 
   if (nodeType === "vision") {
     return { id: nanoid(), type: "vision", position, data: createVisionNodeData() } as CarvingNode;
+  }
+
+  if (nodeType === "blockout") {
+    return { id: nanoid(), type: "blockout", position, data: createBlockoutNodeData() } as CarvingNode;
   }
 
   return { id: nanoid(), type: "viewer", position, data: createViewerNodeData() } as CarvingNode;
@@ -272,5 +278,14 @@ export function updatePipelineNode(nodeId: string, patch: Partial<PipelineData>)
 
 export function updatePostureNode(nodeId: string, patch: Partial<PostureData>) {
   graphHistory.value.nodes = graphHistory.value.nodes.map((node) => node.id === nodeId && node.type === "posture" ? { ...node, data: { ...node.data, ...patch } } : node);
+  bumpRevision();
+}
+
+export function updateBlockoutNode(nodeId: string, patch: Partial<BlockoutNodeData>) {
+  graphHistory.value.nodes = graphHistory.value.nodes.map((node) =>
+    node.id === nodeId && node.type === "blockout"
+      ? { ...node, data: { ...node.data, ...patch } }
+      : node,
+  ) as CarvingNode[];
   bumpRevision();
 }

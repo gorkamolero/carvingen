@@ -38,6 +38,7 @@ export const NODE_HANDLES: Record<string, { inputs: string[]; outputs: string[] 
   animate: { inputs: ["glb-in", "animation-in"], outputs: ["glb-out"] },
   animation: { inputs: [], outputs: ["animation-out"] }, export: { inputs: ["glb-in"], outputs: ["glb-out"] },
   viewer: { inputs: ["glb-in"], outputs: [] },
+  blockout: { inputs: ["glb-in"], outputs: [] },
 };
 export function canConnectNodes(connection: Connection, sourceType: string, targetType: string) {
   return canConnect(connection) && !!NODE_HANDLES[sourceType]?.outputs.includes(connection.sourceHandle!) && !!NODE_HANDLES[targetType]?.inputs.includes(connection.targetHandle!);

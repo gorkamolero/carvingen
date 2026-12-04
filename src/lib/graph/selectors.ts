@@ -171,3 +171,45 @@ export function getIncomingGlbAssetId(
   const sourceNode = getNodeById(nodes, edge.source);
   return sourceNode && "outputAssetId" in sourceNode.data ? sourceNode.data.outputAssetId : null;
 }
+
+export type IncomingGlbSource = {
+  nodeId: string;
+  nodeType: CarvingNode["type"];
+  label: string;
+  assetId: string;
+};
+
+/**
+ * Collects ALL upstream GLB sources wired into a node's `glb-in` handle (e.g. 4-5 candidate
+ * Mesh nodes wired into a Log Blockout node in Competition Mode). Preserves wire order.
+ */
+export function getIncomingGlbSources(
+  nodeId: string,
+  nodes: readonly CarvingNode[],
+  edges: readonly CarvingEdge[],
+): IncomingGlbSource[] {
+  const seen = new Set<string>();
+  const out: IncomingGlbSource[] = [];
+
+  for (const edge of edges) {
+    if (edge.target !== nodeId || edge.targetHandle !== "glb-in") continue;
+    const src = getNodeById(nodes, edge.source);
+    if (!src || !("outputAssetId" in src.data) || !src.data.outputAssetId) continue;
+    if (seen.has(src.id)) continue;
+    seen.add(src.id);
+
+    const label =
+      src.type === "mesh"
+        ? `Mesh (${src.data.provider}) · ${src.id.slice(0, 5)}`
+        : `${src.type.toUpperCase()} · ${src.id.slice(0, 5)}`;
+
+    out.push({
+      nodeId: src.id,
+      nodeType: src.type,
+      label,
+      assetId: src.data.outputAssetId,
+    });
+  }
+
+  return out;
+}

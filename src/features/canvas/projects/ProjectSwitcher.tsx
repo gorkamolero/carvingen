@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { projectPath } from "@/lib/projects/routing";
 
@@ -57,6 +58,13 @@ export function ProjectSwitcher({
       </label>
 
       <div className="ml-auto flex items-center gap-2">
+        <Link
+          data-testid="open-blockout-route-link"
+          href="/blockout"
+          className="flex h-9 items-center border-[3px] border-black bg-[#ff9f1c] px-3 text-[11px] font-black uppercase tracking-[0.14em] shadow-[3px_3px_0_0_#0a0a0a] transition hover:bg-[#ffb347] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_0_#0a0a0a]"
+        >
+          Log Blockout
+        </Link>
         {activeProjectId && <a className="h-9 border-[3px] border-black bg-white px-3 py-1 text-[11px] font-black uppercase" href={`/api/capture/${encodeURIComponent(activeProjectId)}/canvas`} download>Export canvas</a>}
         <button
           data-testid="rename-project-button"
