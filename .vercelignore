@@ -1,0 +1,24 @@
+# Local tooling, worktrees & Python envs
+.claude
+.venv-motion
+.character-smoke
+.next
+.next-verify
+node_modules
+
+# Local DBs, scratch outputs & non-runtime docs/tests
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+outputs
+output
+tmp
+test-results
+coverage
+docs
+plans
+examples
+third_party
+tests
+scripts/blender/__pycache__
+scripts/motion/__pycache__
