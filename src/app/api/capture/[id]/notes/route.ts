@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readAsset } from "@/lib/storage/files";
 import { eq, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { jobs, assets } from "@/lib/db/schema";
@@ -21,7 +21,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       if (!Array.isArray(result.clips) || !result.clips.some((c: { frameCount?: number }) => c.frameCount === undefined)) continue;
       const asset = outputAssets.find((a) => a.id === result.outputAssetId);
       if (!asset) continue;
-      const measured = inspectGlb(await readFile(asset.localPath));
+      const measured = inspectGlb(await readAsset(asset.localPath));
       result.clips = result.clips.map((clip: { name: string; frameCount?: number }) => {
         const found = measured.clips.find((c) => c.name === clip.name);
         return clip.frameCount === undefined && found ? { ...clip, frameCount: found.frameCount, frameSource: "current GLB sampler count; legacy job" } : clip;

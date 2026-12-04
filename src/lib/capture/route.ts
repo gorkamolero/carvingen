@@ -7,6 +7,7 @@ import { createAssetRecord, getAssetById, getAssetBySha } from "@/lib/db/reposit
 import { buildAssetPath } from "@/lib/storage/paths";
 import { writeFileIfMissing } from "@/lib/storage/files";
 import { sha256 } from "@/lib/storage/hash";
+import { requireLocalHost } from "@/lib/server/local-host";
 import { ApiError } from "@/lib/http/errors";
 import { jsonError, jsonOk, parseJson } from "@/lib/http/json";
 import { captureViewerStill, captureViewerClip } from "./viewer";
@@ -22,6 +23,7 @@ const schema = z.object({
 
 export async function viewerCaptureRoute(request: Request, record: boolean) {
   try {
+    requireLocalHost();
     const input = schema.parse(await parseJson(request));
     const result = await queueCapture(async () => {
       const graph = await loadProject(input.projectId);
@@ -40,12 +42,12 @@ export async function viewerCaptureRoute(request: Request, record: boolean) {
         width: record ? 700 : 1400, height: record ? 800 : 1600,
       });
       // Read the latest node inside a transaction: capture can take minutes.
-      db.transaction(tx => {
-        const row = tx.select().from(nodes).where(and(eq(nodes.id, input.nodeId), eq(nodes.projectId, input.projectId))).get();
+      await db.transaction(async (tx) => {
+        const row = await tx.select().from(nodes).where(and(eq(nodes.id, input.nodeId), eq(nodes.projectId, input.projectId))).get();
         if (!row || row.type !== "viewer") throw new ApiError(404, "Viewer was deleted during capture.");
         const data = JSON.parse(row.dataJson);
         data.captureAssetIds = [...new Set([...(data.captureAssetIds ?? []), asset!.id])];
-        tx.update(nodes).set({ dataJson: JSON.stringify(data) }).where(and(eq(nodes.id, input.nodeId), eq(nodes.projectId, input.projectId))).run();
+        await tx.update(nodes).set({ dataJson: JSON.stringify(data) }).where(and(eq(nodes.id, input.nodeId), eq(nodes.projectId, input.projectId))).run();
       });
       return { asset, assetId: asset!.id, extension };
     });

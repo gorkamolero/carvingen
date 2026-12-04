@@ -6,6 +6,7 @@ import { generateCodexImage } from "./image";
 import { getServerEnv } from "@/lib/env";
 import { createJob, completeJob, getJobById, updateJobProgress } from "@/lib/db/repositories/jobs";
 import { createAssetRecord, getAssetById, getAssetBySha } from "@/lib/db/repositories/assets";
+import { requireLocalHost } from "@/lib/server/local-host";
 import { sha256 } from "@/lib/storage/hash";
 
 export const codexJobSchema = z.object({
@@ -15,6 +16,7 @@ export const codexJobSchema = z.object({
 const globalJobs = globalThis as typeof globalThis & { codexJobs?: Set<string> };
 const active = globalJobs.codexJobs ??= new Set<string>();
 export async function startCodexJob(raw: unknown) {
+  requireLocalHost();
   const request = codexJobSchema.parse(raw);
   const job = await createJob({ ...request, providerJobId: `server-managed:${randomUUID()}` });
   active.add(job.jobId);

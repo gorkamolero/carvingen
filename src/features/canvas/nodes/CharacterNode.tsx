@@ -13,7 +13,7 @@ import { animationPresets } from "@/lib/tripo/presets";
 import { ANIMATION_PRESETS } from "@/lib/character/fal";
 import { estimateNodeCost } from "@/lib/fal/pricing";
 import { getAssetUrl } from "@/lib/assets/url";
-import { fetchJson } from "@/lib/api/client";
+import { uploadImageAsset } from "@/lib/assets/upload-client";
 
 const titles = { multiview: "Multi-view", bake: "Bake", rig: "Rig", animate: "Animate", animation: "Animation", export: "Engine export" };
 export function CharacterNode({ id, type, data }: NodeProps<PipelineNode>) {
@@ -54,8 +54,7 @@ export function CharacterNode({ id, type, data }: NodeProps<PipelineNode>) {
     {!data.collapsed && <>
       {type === "animation" ? <label className="text-xs">Upload FBX / BVH / GLB<input className="nodrag w-full" type="file" accept=".fbx,.bvh,.glb" onChange={async (e) => {
         const file = e.target.files?.[0]; if (!file) return;
-        const body = new FormData(); body.append("file", file);
-        try { const saved = await fetchJson<{ assetId: string }>("/api/assets/upload", { method: "POST", body }); patch({ assetId: saved.assetId, fileName: file.name, errorMessage: null }); markNodeDirty(id); }
+        try { const saved = await uploadImageAsset(file); patch({ assetId: saved.assetId, fileName: file.name, errorMessage: null }); markNodeDirty(id); }
         catch (error) { patch({ errorMessage: error instanceof Error ? error.message : "Upload failed" }); }
       }} />{data.fileName}</label> : null}
       {type === "multiview" && <><label className="text-xs">Image model<select className="nodrag block w-full" value={data.imageModel} onChange={(e) => patch({ imageModel: e.target.value as typeof data.imageModel, inputsChangedSinceLastRun: true })}><option value="fal-ai/nano-banana-2">Nano Banana 2</option><option value="codex/gpt-image">GPT Image · Codex subscription</option></select></label>{field("includeBack", "Include back view")}{field("equipment", "Equipment cutouts (comma separated)")}</>}
@@ -72,8 +71,8 @@ export function CharacterNode({ id, type, data }: NodeProps<PipelineNode>) {
     {data.boneNames.length > 0 && <details className="nodrag text-xs"><summary>{data.boneNames.length} bones</summary>{data.boneNames.join(", ")}</details>}
     {type === "multiview" && Object.keys(data.artifactAssetIds).length > 0 && <label className="text-xs">Image output<select className="nodrag block w-full" value={data.activeAssetId ?? data.artifactAssetIds.front} onChange={(e) => { patch({ activeAssetId: e.target.value }); markNodeDirty(id); }}>{Object.entries(data.artifactAssetIds).map(([name, value]) => <option key={name} value={value}>{name}</option>)}</select></label>}
     {type !== "animation" && <button className="nodrag border-[3px] border-black bg-[#ffd400] p-2 w-full text-xs font-bold disabled:opacity-50" disabled={busy || (type === "multiview" ? !input.imageAssetIds.length : !input.meshAssetIds.length)} onClick={run}>{busy ? `${query.data?.result?.progress ?? 0}% ${query.data?.result?.status ?? "Running"}` : `Run · ${estimateNodeCost({ type, data: type === "animate" ? { ...data, rigEngine: input.inputRigEngine ?? "meshy" } : data }).label}`}</button>}
-    <div className="flex flex-wrap gap-1">{Object.entries(data.artifactAssetIds).map(([name, assetId]) => <a className="nodrag border border-black p-1 text-[10px]" key={name} href={getAssetUrl(assetId)} download>{name}</a>)}</div>
-    {data.outputAssetIds.length > 0 && <details className="nodrag text-xs"><summary>History · {data.outputAssetIds.length} files</summary>{data.outputAssetIds.map((a, i) => <a key={`${a}-${i}`} href={getAssetUrl(a)} download className="block">Output {i + 1}</a>)}</details>}
+    <div className="flex flex-wrap gap-1">{Object.entries(data.artifactAssetIds).map(([name, assetId]) => <a className="nodrag border border-black p-1 text-[10px]" key={name} href={getAssetUrl(assetId, true)} download>{name}</a>)}</div>
+    {data.outputAssetIds.length > 0 && <details className="nodrag text-xs"><summary>History · {data.outputAssetIds.length} files</summary>{data.outputAssetIds.map((a, i) => <a key={`${a}-${i}`} href={getAssetUrl(a, true)} download className="block">Output {i + 1}</a>)}</details>}
     {(data.errorMessage || query.error) && <p role="alert" className="text-xs text-red-700">{data.errorMessage ?? query.error?.message}</p>}
   </NodeChrome>;
 }

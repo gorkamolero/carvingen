@@ -5,8 +5,9 @@ import sharp from "sharp";
 import { convertVideo } from "@/lib/capture/ffmpeg";
 import { createAssetRecord, getAssetBySha } from "@/lib/db/repositories/assets";
 import { buildAssetPath } from "@/lib/storage/paths";
-import { writeFileIfMissing } from "@/lib/storage/files";
+import { writeAsset } from "@/lib/storage/files";
 import { sha256 } from "@/lib/storage/hash";
+import { requireLocalHost } from "@/lib/server/local-host";
 import { ApiError } from "@/lib/http/errors";
 import { jsonError, jsonOk } from "@/lib/http/json";
 export const runtime = "nodejs";
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
     let conversionWarning: string | undefined;
     if (mimeType === "image/png") { buffer = await sharp(buffer).png().toBuffer(); }
     else if (mimeType.startsWith("video/webm")) {
+      requireLocalHost();
       if (buffer.subarray(0, 4).toString("hex") !== "1a45dfa3") throw new ApiError(400, "Invalid WebM.");
       temporary = await mkdtemp(join(tmpdir(), "carvingen-record-"));
       const input = join(temporary, "input.webm"), output = join(temporary, "output.mp4");
@@ -29,8 +31,7 @@ export async function POST(request: Request) {
     } else throw new ApiError(415, "PNG or WebM capture required.");
     const hash = sha256(buffer);
     const existing = await getAssetBySha(hash, buffer.length);
-    const localPath = buildAssetPath("capture", `${hash}.${extension}`);
-    await writeFileIfMissing(localPath, buffer);
+    const localPath = existing?.localPath ?? await writeAsset(buildAssetPath("capture", `${hash}.${extension}`), buffer, mimeType);
     const asset = existing ?? await createAssetRecord({ kind: extension === "png" ? "image" : "video", mimeType, localPath, sha256: hash, bytes: buffer.length, originalFileName: `capture.${extension}` });
     return jsonOk({ assetId: asset!.id, extension, conversionWarning });
   } catch (e) { return jsonError(e); }

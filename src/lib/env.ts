@@ -9,7 +9,6 @@ const serverEnvSchema = z.object({
   ),
   PUBLIC_URL: z.url("PUBLIC_URL must be an absolute URL."),
   ASSET_STORAGE_PATH: z.string().min(1).default("./outputs"),
-  DATABASE_PATH: z.string().min(1).default("./carvingen.sqlite"),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024),
   MAX_REMOTE_ASSET_BYTES: z.coerce.number().int().positive().default(100 * 1024 * 1024),
   REMOTE_ASSET_ALLOWED_HOSTS: z
@@ -22,7 +21,6 @@ const serverEnvSchema = z.object({
 
 export type ServerEnv = z.infer<typeof serverEnvSchema> & {
   ASSET_STORAGE_PATH: string;
-  DATABASE_PATH: string;
 };
 
 let cachedEnv: ServerEnv | null = null;
@@ -34,9 +32,10 @@ export function getServerEnv(): ServerEnv {
 
   const parsed = serverEnvSchema.safeParse({
     FAL_KEY: process.env.FAL_KEY,
-    PUBLIC_URL: process.env.PUBLIC_URL ?? "http://localhost:3001",
+    PUBLIC_URL: (process.env.VERCEL === "1" && process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : process.env.PUBLIC_URL) ?? "http://localhost:3001",
     ASSET_STORAGE_PATH: process.env.ASSET_STORAGE_PATH ?? "./outputs",
-    DATABASE_PATH: process.env.DATABASE_PATH ?? "./carvingen.sqlite",
     MAX_UPLOAD_BYTES: process.env.MAX_UPLOAD_BYTES ?? 25 * 1024 * 1024,
     MAX_REMOTE_ASSET_BYTES: process.env.MAX_REMOTE_ASSET_BYTES ?? 100 * 1024 * 1024,
     REMOTE_ASSET_ALLOWED_HOSTS:
@@ -54,10 +53,6 @@ export function getServerEnv(): ServerEnv {
     ASSET_STORAGE_PATH: resolve(
       /* turbopackIgnore: true */ process.cwd(),
       parsed.data.ASSET_STORAGE_PATH,
-    ),
-    DATABASE_PATH: resolve(
-      /* turbopackIgnore: true */ process.cwd(),
-      parsed.data.DATABASE_PATH,
     ),
   };
 

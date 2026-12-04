@@ -36,7 +36,7 @@ export default function RootLayout({
       lang="en"
       className={`${archivo.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body data-public-url={env.PUBLIC_URL} className="min-h-full bg-[#f4efdf] font-sans text-[15px] font-medium text-black">
+      <body data-public-url={env.PUBLIC_URL} data-cloud-uploads={process.env.VERCEL === "1"} className="min-h-full bg-[#f4efdf] font-sans text-[15px] font-medium text-black">
         <Providers>{children}</Providers>
       </body>
     </html>

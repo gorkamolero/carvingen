@@ -7,7 +7,7 @@ import { createAssetRecord, getAssetBySha } from "@/lib/db/repositories/assets";
 import { getServerEnv } from "@/lib/env";
 import { buildAssetPath } from "@/lib/storage/paths";
 import { sha256 } from "@/lib/storage/hash";
-import { writeFileIfMissing } from "@/lib/storage/files";
+import { writeAsset } from "@/lib/storage/files";
 
 const BASE_PERSISTED_KINDS = [
   "image",
@@ -36,19 +36,19 @@ export async function persistRemoteAsset(input: {
   jobId?: string | null;
 }) {
   validateRemoteAssetInput(input);
-  const response = await fetch(input.sourceUrl);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch remote asset: ${response.status}`);
-  }
+  const response = await fetchRemoteAsset(input.sourceUrl, input.kind);
+  if (!response.ok) throw new Error(`Failed to fetch remote asset: ${response.status}`);
 
-  const env = getServerEnv();
-  validateContentLength(response, env.MAX_REMOTE_ASSET_BYTES);
-
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
+  const { MAX_REMOTE_ASSET_BYTES: limit } = getServerEnv();
   const mimeType = response.headers.get("content-type") ?? "application/octet-stream";
-  validateBufferedSize(buffer, env.MAX_REMOTE_ASSET_BYTES);
-  validateContentType(input.kind, mimeType);
+  try {
+    validateContentLength(response, limit);
+    validateContentType(input.kind, mimeType);
+  } catch (error) {
+    await response.body?.cancel();
+    throw error;
+  }
+  const buffer = await readRemoteBody(response, limit);
 
   const hash = sha256(buffer);
   const ext = ["glb", "fbx", "obj", "stl", "usdz", "mtl"].includes(input.kind) ? input.kind : extension(mimeType) || input.kind;
@@ -58,8 +58,7 @@ export async function persistRemoteAsset(input: {
     return existing;
   }
 
-  const localPath = buildAssetPath(input.kind, `${hash}.${ext}`);
-  await writeFileIfMissing(localPath, buffer);
+  const localPath = await writeAsset(buildAssetPath(input.kind, `${hash}.${ext}`), buffer, mimeType);
 
   return createAssetRecord({
     id: nanoid(),
@@ -124,10 +123,36 @@ function validateContentLength(response: Response, maxBytes: number) {
   }
 }
 
-function validateBufferedSize(buffer: Buffer, maxBytes: number) {
-  if (buffer.byteLength > maxBytes) {
-    throw new Error(`Remote asset exceeds ${maxBytes} bytes.`);
+async function fetchRemoteAsset(sourceUrl: string, kind: PersistedAssetKind) {
+  let current = sourceUrl;
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    validateRemoteAssetInput({ sourceUrl: current, kind });
+    const response = await fetch(current, { redirect: "manual" });
+    const destination = response.headers.get("location");
+    if (![301, 302, 303, 307, 308].includes(response.status) || !destination) return response;
+    await response.body?.cancel();
+    current = new URL(destination, current).toString();
   }
+  throw new Error("Too many remote asset redirects.");
+}
+
+async function readRemoteBody(response: Response, maxBytes: number) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Remote asset has no content.");
+
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > maxBytes) {
+      await reader.cancel();
+      throw new Error(`Remote asset exceeds ${maxBytes} bytes.`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks, bytes);
 }
 
 function validateContentType(kind: PersistedAssetKind, mimeType: string) {

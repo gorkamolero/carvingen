@@ -9,7 +9,7 @@ import { graphHistory, updatePostureNode, markNodeDirty } from "@/lib/graph/stor
 import type { PostureGraphNode, PostureData, CarvingNode, CarvingEdge } from "@/lib/graph/types";
 import { characterInputs, pollCharacterJob, submitCharacterJob } from "@/lib/character/client";
 import { getAssetUrl } from "@/lib/assets/url";
-import { fetchJson } from "@/lib/api/client";
+import { uploadImageAsset } from "@/lib/assets/upload-client";
 export function PostureNode({ id, data }: NodeProps<PostureGraphNode>) {
   const graph = useSnapshot(graphHistory.value), [submitting, setSubmitting] = useState(false);
   const patch = (p: Partial<PostureData>) => updatePostureNode(id, p);
@@ -33,8 +33,7 @@ export function PostureNode({ id, data }: NodeProps<PostureGraphNode>) {
   }
   const upload = (key: "clipAssetId" | "referenceAssetId" | "textureAssetId", label: string, accept: string) => <label className="block text-xs">{label}<input className="nodrag w-full" type="file" accept={accept} onChange={async (e) => {
     const file = e.target.files?.[0]; if (!file) return;
-    const body = new FormData(); body.append("file", file);
-    try { const a = await fetchJson<{ assetId: string }>("/api/assets/upload", { method: "POST", body }); patch({ [key]: a.assetId, errorMessage: null }); }
+    try { const a = await uploadImageAsset(file); patch({ [key]: a.assetId, errorMessage: null }); }
     catch (e) { patch({ errorMessage: e instanceof Error ? e.message : "Upload failed" }); }
   }} /></label>;
   const names = (out: boolean) => graph.edges.filter((e) => out ? e.source === id && e.sourceHandle === "pose-out" : e.target === id && e.targetHandle === "pose-in").map((e) => graph.nodes.find((n) => n.id === (out ? e.target : e.source))).filter((n) => n?.type === "motion").map((n) => n!.data.moveName).join(", ") || "—";
@@ -56,7 +55,7 @@ export function PostureNode({ id, data }: NodeProps<PostureGraphNode>) {
       <div className="flex">{[data.stillAssetId, data.referenceAssetId].map((a, i) => a && <img key={i} className="w-1/2 object-contain" src={getAssetUrl(a)} alt={i ? "Reference" : "Three-quarter posture"} />)}</div>
       <p className="text-xs">Starts: {names(true)}</p><p className="text-xs">Ends here: {names(false)}</p>
       <label className="text-xs">Note<textarea className="nodrag w-full" value={data.note} onChange={(e) => patch({ note: e.target.value })} /></label>
-      <div className="flex gap-2 text-xs">{[["Pose", data.poseAssetId], ["Render", data.renderAssetId], ["Still", data.stillAssetId]].map(([name, a]) => a && <a className="nodrag" key={name} href={getAssetUrl(a)} download>{name}</a>)}</div>
+      <div className="flex gap-2 text-xs">{[["Pose", data.poseAssetId], ["Render", data.renderAssetId], ["Still", data.stillAssetId]].map(([name, a]) => a && <a className="nodrag" key={name} href={getAssetUrl(a, true)} download>{name}</a>)}</div>
     </>}
     {(data.errorMessage || query.error) && <p role="alert" className="text-xs text-red-700">{data.errorMessage ?? query.error?.message}</p>}
   </NodeChrome>;

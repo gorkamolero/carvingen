@@ -383,7 +383,7 @@ export function VideoNode({ id, data }: NodeProps<VideoGraphNode>) {
 
       {activeAssetId ? (
         <a
-          href={getAssetUrl(activeAssetId)}
+          href={getAssetUrl(activeAssetId, true)}
           download
           className="h-8 border-[3px] border-black bg-white px-2 text-center font-mono text-[10px] font-bold uppercase leading-[26px] tracking-[0.14em] hover:bg-[#ddfbed]"
         >

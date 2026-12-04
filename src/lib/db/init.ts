@@ -1,18 +1,22 @@
-import Database from "better-sqlite3";
+import { db, getDatabaseUrl } from "@/lib/db/client";
 
-import { getServerEnv } from "@/lib/env";
-
-let initialized = false;
+let initialization: Promise<void> | undefined;
 
 export function ensureDatabase() {
-  if (initialized) {
-    return;
+  initialization ??= initialize().catch((error) => {
+    initialization = undefined;
+    throw error;
+  });
+  return initialization;
+}
+
+async function initialize() {
+  if (getDatabaseUrl().startsWith("file:")) {
+    if (process.env.VERCEL === "1") throw new Error("Configure Turso for Carvingen on Vercel.");
+    await db.$client.execute("PRAGMA journal_mode = WAL");
+    await db.$client.execute("PRAGMA busy_timeout = 5000");
   }
-
-  const env = getServerEnv();
-  const sqlite = new Database(env.DATABASE_PATH);
-
-  sqlite.exec(`
+  const schema = `
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY NOT NULL,
       name TEXT NOT NULL,
@@ -79,8 +83,6 @@ export function ensureDatabase() {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS assets_sha_bytes_idx ON assets(sha256, bytes);
     CREATE INDEX IF NOT EXISTS assets_job_id_idx ON assets(job_id);
-  `);
-
-  sqlite.close();
-  initialized = true;
+  `;
+  await db.$client.batch(schema.split(";").map((statement) => statement.trim()).filter(Boolean), "write");
 }

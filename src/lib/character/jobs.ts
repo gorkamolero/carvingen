@@ -7,7 +7,9 @@ import { generateCodexImage } from "@/lib/codex/image";
 import { reconcileCodexJob } from "@/lib/codex/jobs";
 import { combineAnimationGlbs } from "./pack";
 import { fal } from "@fal-ai/client";
-import { readFile, mkdir, writeFile, copyFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, rm, writeFile, copyFile } from "node:fs/promises";
+import { after } from "next/server";
+import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { ANIMATION_PRESETS } from "./animation-library";
 import { basename, join, resolve } from "node:path";
@@ -18,6 +20,9 @@ import { getServerEnv, getFalKey } from "@/lib/env";
 import { meshNodeDataSchema, postureDataSchema } from "@/lib/graph/types";
 import { buildMeshRequest, pickMeshSlug } from "@/lib/fal/mesh";
 import { persistRemoteAsset } from "@/lib/storage/persist-remote";
+import { readAsset, writeAsset } from "@/lib/storage/files";
+import { requireLocalHost } from "@/lib/server/local-host";
+import { ApiError } from "@/lib/http/errors";
 import { sha256 } from "@/lib/storage/hash";
 import { pipelineDataSchema } from "./schema";
 import { CHARACTER_ENDPOINTS, buildMotionVideoRequest, buildAnimationRequest, buildRemeshRequest, buildRigRequest, extractCharacterArtifacts, viewPrompts } from "./fal";
@@ -50,44 +55,92 @@ export const RUNNABLE_KINDS = ["mesh", "multiview", "bake", "rig", "posture", "m
 export type RunnableKind = typeof RUNNABLE_KINDS[number];
 const globalJobs = globalThis as typeof globalThis & { characterJobs?: Set<string> };
 const active = globalJobs.characterJobs ??= new Set<string>();
+const CLOUD_JOB_TIMEOUT_MS = 13 * 60 * 1000;
 
 export async function startCharacterJob(kind: RunnableKind, raw: unknown) {
+  if (["motion", "posture", "export"].includes(kind)) requireLocalHost();
   const request = pipelineRequestSchema.parse(raw);
-  if (kind === "mesh") meshNodeDataSchema.parse(request.data); else if (kind === "posture") postureDataSchema.parse(request.data); else pipelineDataSchema.parse(request.data);
+  const data = pipelineDataSchema.parse(request.data);
+  if (kind === "mesh") meshNodeDataSchema.parse(request.data);
+  if (kind === "posture") postureDataSchema.parse(request.data);
+  if ((kind === "bake" && data.engine !== "tripo")
+    || (kind === "multiview" && data.imageModel === "codex/gpt-image")
+    || (kind === "animate" && request.animationAssetIds.length)) requireLocalHost();
+  if (process.env.VERCEL === "1" && !process.env.TRIPO_API_KEY
+    && ((kind === "rig" && data.engine === "tripo") || (kind === "animate" && request.inputRigEngine === "tripo"))) {
+    throw new ApiError(503, "Tripo rigging and presets require a Tripo API key. Meshy is available through fal.");
+  }
   if (kind === "motion" && request.postureConnected && !request.poseAssetId) throw new Error("Run the posture first");
   if (kind !== "posture" && (["mesh", "multiview"].includes(kind) ? !request.imageAssetIds.length : !request.meshAssetIds.length)) throw new Error("Connect an input before running.");
   const job = await createJob({ projectId: request.projectId, nodeId: request.nodeId, provider: "local", providerJobId: `server-managed:${randomUUID()}`, providerSlug: `character/${kind}`, requestInput: request });
-  active.add(job.jobId);
-  void executeCharacterJob(kind, request, job.jobId).then(async (result) => {
-    await completeJob({ id: job.jobId, state: "succeeded", responseSummary: result, outputAssetIds: result.assets.map((a) => a.assetId) });
-  }).catch(async (error) => {
-    await completeJob({ id: job.jobId, state: "failed", error: error instanceof Error ? error.message : "Character job failed." });
-  }).finally(() => active.delete(job.jobId));
+  const run = async () => {
+    try {
+      const result = await executeCharacterJob(kind, request, job.jobId);
+      await completeJob({ id: job.jobId, state: "succeeded", responseSummary: result, outputAssetIds: result.assets.map((asset) => asset.assetId) });
+    } catch (error) {
+      await completeJob({ id: job.jobId, state: "failed", error: error instanceof Error ? error.message : "Character job failed." });
+    } finally {
+      active.delete(job.jobId);
+    }
+  };
+  if (process.env.VERCEL === "1") {
+    after(run);
+  } else {
+    active.add(job.jobId);
+    void run();
+  }
   return job;
 }
 export async function characterJobStatus(id: string) {
   await reconcileCodexJob(id);
   let job = await getJobById(id);
   if (!job) throw new Error("Job not found.");
-  if (job.providerSlug.startsWith("character/") && ["queued", "running"].includes(job.state) && !active.has(id)) {
-    await completeJob({ id, state: "failed", error: "Server restarted during this job. Review provider status before re-running a paid generation." });
+  const cloud = process.env.VERCEL === "1";
+  const expired = cloud ? Date.now() - job.startedAt.getTime() > CLOUD_JOB_TIMEOUT_MS + 30_000 : !active.has(id);
+  if (job.providerSlug.startsWith("character/") && ["queued", "running"].includes(job.state) && expired) {
+    try {
+      await completeJob({ id, state: "failed", error: "Execution ended before completion. Review provider status before re-running a paid generation." });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    }
     job = (await getJobById(id))!;
   }
   return { id: job.id, state: job.state, error: job.error, result: job.responseSummaryJson ? JSON.parse(job.responseSummaryJson) : null };
 }
 
 export async function executeCharacterJob(kind: RunnableKind, request: PipelineRequest, jobId: string): Promise<PipelineResult> {
-  const d = pipelineDataSchema.parse(request.data);
+  if (process.env.VERCEL === "1") {
+    const scratch = await mkdtemp(join(tmpdir(), "carvingen-job-"));
+    try {
+      return await runCharacterJob(kind, request, jobId, scratch, Date.now() + CLOUD_JOB_TIMEOUT_MS);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
   const directory = join(getServerEnv().ASSET_STORAGE_PATH, "character-jobs", jobId);
   await mkdir(directory, { recursive: true });
+  return runCharacterJob(kind, request, jobId, directory);
+}
+
+async function runCharacterJob(
+  kind: RunnableKind, request: PipelineRequest, jobId: string, directory: string, deadline?: number,
+): Promise<PipelineResult> {
+  const d = pipelineDataSchema.parse(request.data);
   const assets: JobOutput[] = [];
   let metadata: Omit<PipelineResult, "assets" | "outputAssetId"> = {};
   let partial: object = {};
-  async function progress(value: number, status: string, next?: object) { if (next) partial = next; await updateJobProgress(jobId, value, status, { assets, ...partial }); }
+  const providerTasks: { endpoint: string; id: string }[] = [];
+  async function progress(value: number, status: string, next?: object) {
+    if (deadline && Date.now() > deadline) throw new Error("Provider polling timed out. Check provider status before re-running.");
+    if (next) partial = next;
+    await updateJobProgress(jobId, value, status, { assets, ...partial, ...(deadline && { providerTasks }) });
+  }
   async function asset(id: string) { const a = await getAssetById(id); if (!a) throw new Error(`Input asset ${id} not found.`); return a; }
   const uploaded = new Map<string, string>();
   async function url(id: string) {
     const a = await asset(id);
+    if (a.localPath.startsWith("https://")) return a.localPath;
     const known = request.providerUrls?.[id] ?? a.sourceUrl;
     if (known) return known;
     const served = request.publicUrl ? new URL(`/api/assets/${encodeURIComponent(id)}`, request.publicUrl).toString() : null;
@@ -98,7 +151,7 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
     fal.config({ credentials: getFalKey() });
     // Providers such as Meshy read the format from the URL's extension, so keep the real file name.
     const extension = a.localPath.split(".").pop()?.toLowerCase() || "bin";
-    const stored = await fal.storage.upload(new File([await readFile(a.localPath)], `${id}.${extension}`, { type: a.mimeType }));
+    const stored = await fal.storage.upload(new File([await readAsset(a.localPath)], `${id}.${extension}`, { type: a.mimeType }));
     uploaded.set(id, stored);
     return stored;
   }
@@ -119,20 +172,28 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
     const a = await asset(id);
     const ext = a.mimeType === "model/gltf-binary" || /glb/.test(a.kind) ? "glb" : /fbx/.test(a.kind) ? "fbx" : a.originalFileName?.split(".").pop()?.toLowerCase() ?? a.localPath.split(".").pop();
     if (!["glb", "fbx", "bvh"].includes(ext ?? "")) throw new Error("Input must be GLB, FBX or BVH.");
-    const path = join(directory, `${id}.${ext}`); await copyFile(a.localPath, path); return path;
+    if (!a.localPath.startsWith("https://")) {
+      const path = join(directory, `${id}.${ext}`);
+      if (a.localPath !== path) await copyFile(a.localPath, path);
+      return path;
+    }
+    const path = join(directory, `${id}.${ext}`);
+    await writeFile(path, await readAsset(a.localPath));
+    return path;
   }
   async function saveLocal(file: BlenderResult["files"][number]) {
-    if (!resolve(file.path).startsWith(resolve(directory) + "/")) throw new Error("Blender returned a path outside its output directory.");
-    const buffer = await readFile(file.path);
+    if (!resolve(/* turbopackIgnore: true */ file.path).startsWith(resolve(/* turbopackIgnore: true */ directory) + "/")) throw new Error("Blender returned a path outside its output directory.");
+    const buffer = await readFile(/* turbopackIgnore: true */ file.path);
     const mime = ({ text: "text/plain", json: "application/json", video: "video/mp4", image: "image/png", glb: "model/gltf-binary", fbx: "application/octet-stream", texture: "image/png", manifest: "application/json", zip: "application/zip" } as Record<string, string>)[file.kind] ?? "application/octet-stream";
     const hash = sha256(buffer);
     // A rerun can produce a byte-identical file (same clip, same settings); reuse that asset.
-    const saved = (await getAssetBySha(hash, buffer.length)) ?? await createAssetRecord({ jobId, kind: file.kind, mimeType: mime, localPath: file.path, sha256: hash, bytes: buffer.length, originalFileName: basename(file.path) });
+    const saved = (await getAssetBySha(hash, buffer.length)) ?? await createAssetRecord({ jobId, kind: file.kind, mimeType: mime, localPath: deadline ? await writeAsset(file.path, buffer, mime) : file.path, sha256: hash, bytes: buffer.length, originalFileName: basename(file.path) });
     if (!saved) throw new Error("Could not save output.");
     assets.push({ name: file.name, kind: file.kind, assetId: saved.id });
     return saved.id;
   }
   async function blender(script: "bake" | "retarget" | "export" | "recentre" | "posture", args: Record<string, unknown>, suffix: string = script) {
+    requireLocalHost();
     let writes = Promise.resolve();
     const result = await runBlender(script, args, join(directory, suffix), (p, s) => { writes = writes.then(() => progress(p, s)); });
     await writes;
@@ -141,14 +202,19 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
   }
   function tripoClient() {
     return new TripoClient({ onProgress: progress, onTask: async (taskId, endpoint) => {
-      await writeFile(join(directory, `tripo-${taskId}.json`), JSON.stringify({ taskId, endpoint }));
+      if (deadline) {
+        providerTasks.push({ endpoint, id: taskId });
+        await progress(0, `Submitted ${endpoint}`);
+      } else {
+        await writeFile(join(directory, `tripo-${taskId}.json`), JSON.stringify({ taskId, endpoint }));
+      }
     } });
   }
   async function saveTripoPair(client: TripoClient, task: import("@/lib/tripo/client").TripoTask, name: string, recentre = false) {
     const glb = tripoArtifact(task, "glb", name);
     const saved = await persistRemoteAsset({ ...glb, jobId });
     if (!saved) throw new Error(`Could not persist ${glb.name}`);
-    if (recentre) {
+    if (recentre && !deadline) {
       // In-place clips can still start offset from the rest pose; Blender moves the root back and writes GLB + FBX.
       await blender("recentre", { input: await local(saved.id), name }, `recentre-${name}`);
       return;
@@ -164,14 +230,19 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
     await progress(5, `Submitting ${slug}`);
     const submission = await fal.queue.submit(slug, { input });
     // Persist request IDs immediately for reconciliation after an interrupted server.
-    await writeFile(join(directory, `provider-${Date.now()}.json`), JSON.stringify({ slug, requestId: submission.request_id }));
+    if (deadline) {
+      providerTasks.push({ endpoint: slug, id: submission.request_id });
+      await progress(10, `Submitted ${slug}`);
+    } else {
+      await writeFile(join(directory, `provider-${Date.now()}.json`), JSON.stringify({ slug, requestId: submission.request_id }));
+    }
     await submitted?.(submission.request_id);
-    const deadline = Date.now() + 30 * 60 * 1000;
+    const providerDeadline = deadline ?? Date.now() + 30 * 60 * 1000;
     while (true) {
       // A dropped connection while polling must not fail a job the provider is still running (and billing).
       const status = await withRetries(() => fal.queue.status(slug, { requestId: submission.request_id, logs: true }));
       if (status.status === "COMPLETED") break;
-      if (Date.now() > deadline) throw new Error("Provider polling timed out; the provider may still finish. Do not blindly rerun.");
+      if (Date.now() > providerDeadline) throw new Error("Provider polling timed out; the provider may still finish. Do not blindly rerun.");
       await progress(20, status.status); await new Promise((r) => setTimeout(r, 2000));
     }
     const result = await withRetries(() => fal.queue.result(slug, { requestId: submission.request_id }));
@@ -220,7 +291,7 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
       if (d.engine === "tripo") {
         const tripo = tripoClient();
         await progress(0, "Tripo upload");
-        const source = await tripo.uploadGlb(await readFile(await local(inputId)));
+        const source = await tripo.uploadGlb(await readAsset((await asset(inputId)).localPath));
         await tripo.rigCheck(source);
         const rig = await tripo.rig(source);
         metadata = { rigEngine: "tripo", tripoRigTaskId: rig.task_id };
@@ -263,24 +334,24 @@ export async function executeCharacterJob(kind: RunnableKind, request: PipelineR
       break;
   }
   // Quad providers may return only FBX. Make an actual GLB for downstream rigging/viewing.
-  if (kind !== "multiview" && !assets.some((a) => a.kind === "glb") && assets.some((a) => a.kind === "fbx")) {
+  if (!deadline && kind !== "multiview" && !assets.some((a) => a.kind === "glb") && assets.some((a) => a.kind === "fbx")) {
     await blender("export", { input: await local(assets.find((a) => a.kind === "fbx")!.assetId), convertOnly: true }, "convert");
   }
   if (kind === "animate") {
     const clips = assets.filter((a) => a.kind === "glb" && /animations|custom/.test(a.name) && !/basic_animations/.test(a.name));
     if (clips.length) {
       const path = join(directory, "combined.glb");
-      await combineAnimationGlbs(await Promise.all(clips.map(async (a) => ({ path: (await asset(a.assetId)).localPath, name: clipDisplayName(a.name, d.presetIds) }))), path);
+      await combineAnimationGlbs(await Promise.all(clips.map(async (a) => ({ path: deadline ? await local(a.assetId) : (await asset(a.assetId)).localPath, name: clipDisplayName(a.name, d.presetIds) }))), path);
       await saveLocal({ name: "combined-glb", kind: "glb", path });
     }
   }
   const glb = assets.find((a) => kind === "motion" && /^animations-motion-.*-glb$/.test(a.name)) ?? assets.find((a) => a.name === "combined-glb") ?? (kind === "animate" ? assets.find((a) => a.kind === "glb" && /animations|custom/.test(a.name) && !/basic_animations/.test(a.name)) : undefined) ?? assets.find((a) => a.kind === "glb" && /rigged|pbr|model_mesh|model-glb/.test(a.name)) ?? assets.find((a) => a.kind === "glb");
-  if (glb) metadata = { ...metadata, ...inspectGlb(await readFile((await asset(glb.assetId)).localPath)) };
+  if (glb) metadata = { ...metadata, ...inspectGlb(await readAsset((await asset(glb.assetId)).localPath)) };
   // A first-frame-only Motion stops before any take, so it has a reference image and no clip.
-  if (kind !== "multiview" && !glb && !(kind === "motion" && request.firstFrameOnly)) throw new Error("Provider did not return a usable mesh.");
+  if (kind !== "multiview" && !glb && !(deadline && assets.some((asset) => asset.kind === "fbx")) && !(kind === "motion" && request.firstFrameOnly)) throw new Error("Provider did not return a usable mesh.");
   if (kind === "multiview" && !assets.length) throw new Error("Provider did not return images.");
   if (["animate", "export"].includes(kind)) {
-    const files = await Promise.all(assets.map(async (a, i) => ({ name: `${i}-${a.name}.${a.kind === "manifest" ? "json" : a.kind}`, data: await readFile((await asset(a.assetId)).localPath) })));
+    const files = await Promise.all(assets.map(async (a, i) => ({ name: `${i}-${a.name}.${a.kind === "manifest" ? "json" : a.kind}`, data: await readAsset((await asset(a.assetId)).localPath) })));
     const path = join(directory, "all-clips.zip"); await writeFile(path, makeZip(files)); await saveLocal({ name: "all-clips", kind: "zip", path });
   }
   return { ...metadata, assets, outputAssetId: glb?.assetId ?? null };

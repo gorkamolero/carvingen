@@ -219,7 +219,7 @@ export function MeshNode({ id, data }: NodeProps<MeshGraphNode>) {
             {Object.entries(data.artifactAssetIds).map(([kind, assetId]) => (
               <a
                 key={kind}
-                href={getAssetUrl(assetId)}
+                href={getAssetUrl(assetId, true)}
                 className="h-7 border-[3px] border-black bg-white px-2 font-mono text-[10px] font-bold uppercase leading-[22px] tracking-[0.14em] hover:bg-[#e3eeff]"
                 download
               >
@@ -230,7 +230,7 @@ export function MeshNode({ id, data }: NodeProps<MeshGraphNode>) {
         </div>
       ) : null}
 
-      {data.outputAssetIds.length > 0 && <details className="nodrag text-xs"><summary>History · {data.outputAssetIds.length} files</summary>{data.outputAssetIds.map((a, i) => <a key={`${a}-${i}`} href={getAssetUrl(a)} download className="block">Output {i + 1}</a>)}</details>}
+      {data.outputAssetIds.length > 0 && <details className="nodrag text-xs"><summary>History · {data.outputAssetIds.length} files</summary>{data.outputAssetIds.map((a, i) => <a key={`${a}-${i}`} href={getAssetUrl(a, true)} download className="block">Output {i + 1}</a>)}</details>}
       {data.errorMessage ? (
         <p className="font-mono text-[11px] text-[#d8421b]">{data.errorMessage}</p>
       ) : null}

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readAsset } from "@/lib/storage/files";
 import { loadProject } from "@/lib/db/repositories/projects";
 import { getAssetById } from "@/lib/db/repositories/assets";
 import { sheetEntries } from "@/lib/capture/graph";
@@ -13,7 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const items = await Promise.all(entries.map(async (entry) => {
       const asset = await getAssetById(entry.asset);
       if (!asset) throw new Error(`Missing sheet asset ${entry.asset}`);
-      return { label: entry.label, buffer: await readFile(asset.localPath) };
+      return { label: entry.label, buffer: await readAsset(asset.localPath) };
     }));
     return new Response(new Uint8Array(await buildSheet(items)), { headers: { "Content-Type": "image/png", "Content-Disposition": 'attachment; filename="multiview-sheet.png"' } });
   } catch (e) { return jsonError(e); }

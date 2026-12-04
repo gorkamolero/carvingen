@@ -6,7 +6,7 @@ vi.mock("@/lib/db/repositories/assets", () => ({
 }));
 
 vi.mock("@/lib/storage/files", () => ({
-  writeFileIfMissing: vi.fn(),
+  writeAsset: vi.fn(async (path: string) => path),
 }));
 
 import { createAssetRecord, getAssetBySha } from "@/lib/db/repositories/assets";
@@ -15,7 +15,7 @@ import {
   isAllowedRemoteAssetHost,
   persistRemoteAsset,
 } from "@/lib/storage/persist-remote";
-import { writeFileIfMissing } from "@/lib/storage/files";
+import { writeAsset } from "@/lib/storage/files";
 
 describe("remote asset persistence boundary", () => {
   it("accepts Hunyuan material and texture artifacts", () => {
@@ -25,7 +25,7 @@ describe("remote asset persistence boundary", () => {
   beforeEach(() => {
     vi.mocked(createAssetRecord).mockClear();
     vi.mocked(getAssetBySha).mockClear();
-    vi.mocked(writeFileIfMissing).mockClear();
+    vi.mocked(writeAsset).mockClear();
     vi.stubGlobal("fetch", vi.fn());
   });
 
@@ -48,8 +48,8 @@ describe("remote asset persistence boundary", () => {
 
     expect(asset?.kind).toBe("image");
     expect(asset?.jobId).toBe("job_123");
-    expect(fetch).toHaveBeenCalledWith("https://v3.fal.media/files/carving-output.png");
-    expect(writeFileIfMissing).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith("https://v3.fal.media/files/carving-output.png", { redirect: "manual" });
+    expect(writeAsset).toHaveBeenCalledOnce();
   });
 
   it("accepts the FBX content type fal reports for Meshy exports", async () => {
@@ -131,7 +131,7 @@ describe("remote asset persistence boundary", () => {
       }),
     ).rejects.toThrow(/exceeds/i);
 
-    expect(writeFileIfMissing).not.toHaveBeenCalled();
+    expect(writeAsset).not.toHaveBeenCalled();
   });
 
   it("enforces final buffer size when content-length is missing", async () => {
@@ -151,7 +151,7 @@ describe("remote asset persistence boundary", () => {
       }),
     ).rejects.toThrow(/exceeds/i);
 
-    expect(writeFileIfMissing).not.toHaveBeenCalled();
+    expect(writeAsset).not.toHaveBeenCalled();
   });
 
   it("matches allowed hosts by exact host or subdomain only", () => {

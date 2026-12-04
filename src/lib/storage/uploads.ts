@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import { del, head } from "@vercel/blob";
 
 import heicConvert from "heic-convert";
 import { lookup } from "mime-types";
@@ -55,4 +56,25 @@ export async function normalizeUpload(file: File): Promise<NormalizedUpload> {
     mimeType: file.type,
     extension,
   };
+}
+
+export async function finalizeStagedUpload<T>(
+  data: { id?: unknown; name?: unknown; mimeType?: unknown },
+  save: (file: File) => Promise<T>,
+) {
+  const { id, name, mimeType } = data;
+  if (!process.env.BLOB_READ_WRITE_TOKEN || typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)
+    || typeof name !== "string" || name.length > 255 || typeof mimeType !== "string" || mimeType.length > 128) {
+    throw new ApiError(400, "Invalid staged upload.");
+  }
+
+  const path = `staging/${id}`;
+  const blob = await head(path);
+  if (blob.size > getServerEnv().MAX_UPLOAD_BYTES) throw new ApiError(413, "Upload exceeds the 25 MB limit.");
+  const response = await fetch(blob.url);
+  if (!response.ok) throw new ApiError(400, "Staged upload could not be read.");
+  const file = new File([await response.arrayBuffer()], name, { type: mimeType });
+  const saved = await save(file);
+  await del(path).catch(() => undefined); // The staged blob also has a one-day expiry.
+  return saved;
 }

@@ -21,10 +21,10 @@ export type AssetRecordInput = {
 };
 
 export async function createAssetRecord(input: AssetRecordInput) {
-  ensureDatabase();
+  await ensureDatabase();
 
   const id = input.id ?? nanoid();
-  await db.insert(assets).values({
+  const [inserted] = await db.insert(assets).values({
     id,
     jobId: input.jobId ?? null,
     kind: input.kind,
@@ -37,39 +37,32 @@ export async function createAssetRecord(input: AssetRecordInput) {
     height: input.height ?? null,
     originalFileName: input.originalFileName ?? null,
     createdAt: new Date(),
-  });
+  }).onConflictDoNothing({ target: [assets.sha256, assets.bytes] }).returning();
 
-  return getAssetById(id);
+  return inserted ? publicAsset(inserted) : getAssetBySha(input.sha256, input.bytes);
 }
 
 export async function getAssetById(id: string) {
-  ensureDatabase();
+  await ensureDatabase();
   const record = await db.query.assets.findFirst({
     where: eq(assets.id, id),
   });
 
-  if (!record) {
-    return null;
-  }
-
-  return {
-    ...record,
-    url: getPublicAssetUrl(record.id),
-  };
+  return record ? publicAsset(record) : null;
 }
 
 export async function getAssetBySha(sha256: string, bytes: number) {
-  ensureDatabase();
+  await ensureDatabase();
   const record = await db.query.assets.findFirst({
     where: and(eq(assets.sha256, sha256), eq(assets.bytes, bytes)),
   });
 
-  if (!record) {
-    return null;
-  }
+  return record ? publicAsset(record) : null;
+}
 
+function publicAsset(record: typeof assets.$inferSelect) {
   return {
     ...record,
-    url: getPublicAssetUrl(record.id),
+    url: record.localPath.startsWith("https://") ? record.localPath : getPublicAssetUrl(record.id),
   };
 }

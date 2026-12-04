@@ -1,26 +1,32 @@
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
 
-import { getServerEnv } from "@/lib/env";
 import * as schema from "@/lib/db/schema";
 
 const globalForDb = globalThis as typeof globalThis & {
-  __carvingenDb?: ReturnType<typeof createDatabase>;
+  __carvingenLibsql?: ReturnType<typeof createDatabase>;
 };
 
-function createDatabase() {
-  const env = getServerEnv();
-  mkdirSync(dirname(env.DATABASE_PATH), { recursive: true });
-  const sqlite = new Database(env.DATABASE_PATH);
-  sqlite.pragma("journal_mode = WAL");
-  return drizzle(sqlite, { schema });
+export function getDatabaseUrl() {
+  return process.env.DATABASE_URL || process.env.TURSO_DATABASE_URL
+    || `file:${resolve(/* turbopackIgnore: true */ process.env.DATABASE_PATH || "./carvingen.sqlite")}`;
 }
 
-export const db = globalForDb.__carvingenDb ?? createDatabase();
+function createDatabase() {
+  const url = getDatabaseUrl();
+  if (url.startsWith("file:") && process.env.VERCEL !== "1") {
+    const file = url.startsWith("file://") ? new URL(url).pathname : url.slice(5);
+    mkdirSync(/* turbopackIgnore: true */ dirname(file), { recursive: true });
+  }
+  const client = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+  return drizzle(client, { schema });
+}
+
+export const db = globalForDb.__carvingenLibsql ?? createDatabase();
 
 if (process.env.NODE_ENV !== "production") {
-  globalForDb.__carvingenDb = db;
+  globalForDb.__carvingenLibsql = db;
 }

@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
-import Database from "better-sqlite3";
-import { getServerEnv } from "../src/lib/env";
+import { db, getDatabaseUrl } from "../src/lib/db/client";
 import { loadProject, saveProjectGraph } from "../src/lib/db/repositories/projects";
 import { getAssetBySha, createAssetRecord } from "../src/lib/db/repositories/assets";
 import { validateProjectGraph } from "../src/lib/graph/serialization";
@@ -20,18 +19,12 @@ async function main() {
   if (!rig || !("outputAssetId" in rig.data) || !rig.data.outputAssetId) throw new Error("Existing rig node needs a GLB output");
   const root = resolve("outputs/moves"), project = join(root, spec.projectId);
   await mkdir(project, { recursive: true });
-  // Back up before asset registration as well as graph updates. Hold a lock after checkpoint
-  // so another SQLite writer cannot change the main file during the copy.
-  const backups = resolve("outputs/backups"); await mkdir(backups, { recursive: true });
-  const databasePath = resolve(getServerEnv().DATABASE_PATH);
+  // Snapshot SQLite before asset registration or graph updates.
+  if (!getDatabaseUrl().startsWith("file:")) throw new Error("Moves import requires local SQLite.");
+  const backups = resolve("outputs/backups");
+  await mkdir(backups, { recursive: true });
   const backup = join(backups, `carvingen-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
-  const sqlite = new Database(databasePath);
-  try {
-    const checkpoint = sqlite.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
-    if (checkpoint[0]?.busy) throw new Error("Database checkpoint busy; retry import");
-    sqlite.exec("BEGIN IMMEDIATE");
-    try { await copyFile(databasePath, backup); } finally { sqlite.exec("ROLLBACK"); }
-  } finally { sqlite.close(); }
+  await db.$client.execute({ sql: "VACUUM INTO ?", args: [backup] });
   const ownershipPath = join(project, "ownership.json");
   let owned: { nodes: string[]; edges: string[] } = { nodes: [], edges: [] };
   try { owned = JSON.parse(await readFile(ownershipPath, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }

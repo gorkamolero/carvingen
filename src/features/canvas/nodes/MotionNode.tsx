@@ -72,7 +72,7 @@ export function MotionNode({ id, data }: NodeProps<MotionGraphNode>) {
         </div>)}
         <p>Total · ${report.totalUsd.toFixed(2)}</p>
       </div>}
-      <div className="flex flex-wrap gap-1">{Object.entries(artifacts).map(([name, asset]) => <a className="nodrag border border-black p-1 text-[10px]" key={name} href={getAssetUrl(asset)} download>{name}</a>)}</div>
+      <div className="flex flex-wrap gap-1">{Object.entries(artifacts).map(([name, asset]) => <a className="nodrag border border-black p-1 text-[10px]" key={name} href={getAssetUrl(asset, true)} download>{name}</a>)}</div>
     </>}
     {(data.errorMessage || query.error) && <p role="alert" className="text-xs text-red-700">{data.errorMessage ?? query.error?.message}</p>}
   </NodeChrome>;
