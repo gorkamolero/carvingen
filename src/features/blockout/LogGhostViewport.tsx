@@ -395,10 +395,23 @@ export function LogGhostViewport({
       addFacetedWoodMesh(group, centerSlab, 0xdcb98a, { edgeColor: 0x1a140d, edgeThresholdDeg: 22, opacity: 0.88 });
 
       const slabsToShow = disassemblySolve?.slabs.filter((s) => s.logId === log.id) ?? [];
-      const sepDist = 2.5 + explodeFactor * 9.0;
+      const baseSepDist = 2.5 + explodeFactor * 9.0;
+      const sideCounter: Record<string, number> = {};
       for (const slab of slabsToShow) {
+        const idxOnSide = sideCounter[slab.side] ?? 0;
+        sideCounter[slab.side] = idxOnSide + 1;
+        const sepDist = baseSepDist + idxOnSide * (1.6 + explodeFactor * 3.2);
         const slabMesh = buildCurvedOffcutSlab3DMesh(slab, firstAxis, sepDist);
-        const slabColor = slab.side === "A" ? 0xf59e0b : slab.side === "B" ? 0x10b981 : 0x38bdf8;
+        const slabColor =
+          slab.side === "A"
+            ? idxOnSide % 2 === 0
+              ? 0xf59e0b
+              : 0xfbbf24
+            : slab.side === "B"
+              ? idxOnSide % 2 === 0
+                ? 0x10b981
+                : 0x34d399
+              : 0x38bdf8;
         addFacetedWoodMesh(group, slabMesh, slabColor, { edgeColor: 0x0a0a0a, edgeThresholdDeg: 20, opacity: 0.82 });
       }
     } else if (activeStage === 2) {

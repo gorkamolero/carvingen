@@ -64,15 +64,19 @@ export function slabThicknessAt(slab: OffcutSlab, uIn: number, vIn: number): num
   if (underRoot <= 0) return 0;
   const radialDepth = Math.sqrt(underRoot);
 
+  // Any parallel-cut flitch (gang-sliced primary offcut OR auxiliary shop log flitch) has exact signed face bounds
+  // `[flitchMinOffsetIn, flitchMaxOffsetIn]` intersected against the tapered log chord `[-radialDepth, +radialDepth]`!
+  if (
+    slab.flatBackThicknessIn !== null &&
+    typeof slab.flitchMinOffsetIn === "number" &&
+    typeof slab.flitchMaxOffsetIn === "number"
+  ) {
+    const lo = Math.max(-radialDepth, slab.flitchMinOffsetIn);
+    const hi = Math.min(radialDepth, slab.flitchMaxOffsetIn);
+    return Math.max(0, hi - lo);
+  }
+
   if (slab.side === "FULL" && slab.flatBackThicknessIn !== null) {
-    if (
-      typeof slab.flitchMinOffsetIn === "number" &&
-      typeof slab.flitchMaxOffsetIn === "number"
-    ) {
-      const lo = Math.max(-radialDepth, slab.flitchMinOffsetIn);
-      const hi = Math.min(radialDepth, slab.flitchMaxOffsetIn);
-      return Math.max(0, hi - lo);
-    }
     return Math.min(slab.flatBackThicknessIn, radialDepth * 2);
   }
 
@@ -93,6 +97,8 @@ export function buildOffcutSlabsFromLog(
     kerfIn: number;
     coreSlabCutMode: "two-sided" | "four-sided";
     firstCutPair?: "depth" | "width";
+    offcutResawMode?: "single-slab" | "gang-flitches";
+    flitchThicknessIn?: number;
   },
 ): OffcutSlab[] {
   const rBase = log.baseDiameterIn / 2;
@@ -100,6 +106,8 @@ export function buildOffcutSlabsFromLog(
   const d1 = options.firstCutHalfSpanIn + options.kerfIn;
   const d2 = options.secondCutHalfSpanIn + options.kerfIn;
   const primaryIsWidth = (options.firstCutPair ?? "width") === "width";
+  const resawGang = options.offcutResawMode === "gang-flitches";
+  const flitchThick = Math.max(1.25, Math.min(8, options.flitchThicknessIn ?? 2.25));
 
   const makeCurvedSlab = (
     side: "A" | "B" | "C" | "D",
@@ -108,6 +116,7 @@ export function buildOffcutSlabsFromLog(
     category: OffcutSlab["category"],
     cutOffsetIn: number,
     maxHalfWidthClipIn: number | null,
+    idSuffix = "",
   ): OffcutSlab | null => {
     const maxThickBase = Math.max(0, rBase - cutOffsetIn);
     const maxThickTop = Math.max(0, rTop - cutOffsetIn);
@@ -117,7 +126,7 @@ export function buildOffcutSlabsFromLog(
     const rawHwTop = rTop > cutOffsetIn ? Math.sqrt(rTop * rTop - cutOffsetIn * cutOffsetIn) : 0;
 
     return {
-      id: `${log.id}-slab-${side}`,
+      id: `${log.id}-slab-${side}${idSuffix}`,
       logId: log.id,
       logName: log.name,
       label,
@@ -137,25 +146,106 @@ export function buildOffcutSlabsFromLog(
     };
   };
 
+  /**
+   * Gang-slices one outside offcut zone (`cutStartIn .. max(rBase, rTop)`) into parallel flat-sided flitches
+   * of `flitchThick` thickness (Chris Foltz chalkboard method: 2" spider-leg slabs!) + outer bark cap.
+   */
+  const makeGangFlitches = (
+    side: "A" | "B",
+    sign: 1 | -1,
+    dirLabel: string,
+    cutNum: 1 | 2,
+  ): OffcutSlab[] => {
+    const out: OffcutSlab[] = [];
+    const maxR = Math.max(rBase, rTop);
+    let cursor = d1;
+    let sliceIdx = 1;
+
+    while (cursor + 1.0 < maxR && sliceIdx <= 6) {
+      const remainingBase = rBase - cursor;
+      const remainingTop = rTop - cursor;
+      const remainingMax = Math.max(remainingBase, remainingTop);
+      const isLastBarkCap = remainingMax <= flitchThick + options.kerfIn + 0.75;
+
+      if (isLastBarkCap) {
+        const cap = makeCurvedSlab(
+          side,
+          `Slab ${side}${sliceIdx} (${dirLabel} Bark Cap)`,
+          `Cut ${cutNum}${String.fromCharCode(96 + sliceIdx)} (${dirLabel} Outer Cap) → Slab ${side}${sliceIdx}`,
+          "Primary Side Offcut",
+          cursor,
+          null,
+          `-${sliceIdx}`,
+        );
+        if (cap) out.push(cap);
+        break;
+      }
+
+      const far = cursor + flitchThick;
+      const flitchMin = sign > 0 ? cursor : -far;
+      const flitchMax = sign > 0 ? far : -cursor;
+      const hwBase = rBase > cursor ? Math.sqrt(Math.max(0, rBase * rBase - cursor * cursor)) : 0;
+      const hwTop = rTop > cursor ? Math.sqrt(Math.max(0, rTop * rTop - cursor * cursor)) : 0;
+      const maxThickBase = Math.max(0, Math.min(rBase, flitchMax) - Math.max(-rBase, flitchMin));
+      const maxThickTop = Math.max(0, Math.min(rTop, flitchMax) - Math.max(-rTop, flitchMin));
+
+      if (hwBase >= 1.5 && (maxThickBase >= 1.0 || maxThickTop >= 1.0)) {
+        out.push({
+          id: `${log.id}-slab-${side}-${sliceIdx}`,
+          logId: log.id,
+          logName: log.name,
+          label: `Slab ${side}${sliceIdx} (${dirLabel} ${flitchThick.toFixed(2).replace(/\.00$/, "")}" Flitch)`,
+          sourceCutLabel: `Cut ${cutNum}${String.fromCharCode(96 + sliceIdx)} (${dirLabel} Flitch #${sliceIdx}) → Slab ${side}${sliceIdx}`,
+          category: "Gang-Sliced Flitch",
+          side,
+          heightIn: log.heightIn,
+          cutOffsetIn: cursor,
+          baseRadiusIn: rBase,
+          topRadiusIn: rTop,
+          maxHalfWidthClipIn: null,
+          maxThicknessBaseIn: maxThickBase,
+          maxThicknessTopIn: maxThickTop,
+          flatHalfWidthBaseIn: hwBase,
+          flatHalfWidthTopIn: hwTop,
+          flatBackThicknessIn: flitchThick,
+          flitchMinOffsetIn: flitchMin,
+          flitchMaxOffsetIn: flitchMax,
+        });
+      }
+
+      cursor = far + options.kerfIn;
+      sliceIdx++;
+    }
+
+    return out;
+  };
+
   const slabs: OffcutSlab[] = [];
-  const slabA = makeCurvedSlab(
-    "A",
-    primaryIsWidth ? "Slab A (+Right Side Offcut)" : "Slab A (+Front Offcut)",
-    primaryIsWidth ? "Cut 1 (+Right Side) → Slab A" : "Cut 1 (+Front Face) → Slab A",
-    "Primary Side Offcut",
-    d1,
-    null,
-  );
-  const slabB = makeCurvedSlab(
-    "B",
-    primaryIsWidth ? "Slab B (-Left Side Offcut)" : "Slab B (-Back Offcut)",
-    primaryIsWidth ? "Cut 2 (-Left Side) → Slab B" : "Cut 2 (-Back Face) → Slab B",
-    "Primary Side Offcut",
-    d1,
-    null,
-  );
-  if (slabA) slabs.push(slabA);
-  if (slabB) slabs.push(slabB);
+  if (resawGang) {
+    slabs.push(
+      ...makeGangFlitches("A", 1, primaryIsWidth ? "+Right" : "+Front", 1),
+      ...makeGangFlitches("B", -1, primaryIsWidth ? "-Left" : "-Back", 2),
+    );
+  } else {
+    const slabA = makeCurvedSlab(
+      "A",
+      primaryIsWidth ? "Slab A (+Right Side Offcut)" : "Slab A (+Front Offcut)",
+      primaryIsWidth ? "Cut 1 (+Right Side) → Slab A" : "Cut 1 (+Front Face) → Slab A",
+      "Primary Side Offcut",
+      d1,
+      null,
+    );
+    const slabB = makeCurvedSlab(
+      "B",
+      primaryIsWidth ? "Slab B (-Left Side Offcut)" : "Slab B (-Back Offcut)",
+      primaryIsWidth ? "Cut 2 (-Left Side) → Slab B" : "Cut 2 (-Back Face) → Slab B",
+      "Primary Side Offcut",
+      d1,
+      null,
+    );
+    if (slabA) slabs.push(slabA);
+    if (slabB) slabs.push(slabB);
+  }
 
   if (options.coreSlabCutMode === "four-sided") {
     const clip = options.firstCutHalfSpanIn;
@@ -347,11 +437,12 @@ function extractOccupiedSamples(piece: DetachedPiece): OccupiedSample[] {
 export function nestPiecesOntoSlabs(
   pieces: DetachedPiece[],
   slabs: OffcutSlab[],
-  options: { kerfIn: number; safetyMarginIn: number; allowMirror?: boolean },
+  options: { kerfIn: number; safetyMarginIn: number; allowMirror?: boolean; grainAligned?: boolean },
 ): NestedPlacement[] {
   const kerf = options.kerfIn;
   const safety = options.safetyMarginIn;
   const allowMirror = options.allowMirror ?? false;
+  const grainAligned = options.grainAligned ?? false;
 
   const gridCell = 0.35;
   const kerfPadCells = Math.max(1, Math.ceil(kerf / gridCell));
@@ -385,8 +476,13 @@ export function nestPiecesOntoSlabs(
     (a, b) => b.maxThicknessIn * b.flatLengthIn - a.maxThicknessIn * a.flatLengthIn,
   );
 
-  // Orientations to try (every 30° around full 360° so curled tentacles tuck into curves cleanly!)
-  const angles = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+  // Orientations to try:
+  // - When `grainAligned` is enabled (Chris Foltz spider-leg / stem workflow), restrict pieces to lengthwise
+  //   grain alignment (0° / 180° ± 15°) so thin jointed limbs NEVER snap across short cross-grain!
+  // - Otherwise try every 30° around 360° so curled tentacles tuck tightly into curved bark.
+  const angles = grainAligned
+    ? [0, 180, 15, 345, 165, 195]
+    : [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
   const mirrorModes = allowMirror ? [false, true] : [false];
 
   const resultsById = new Map<string, NestedPlacement>();
@@ -660,6 +756,9 @@ export function evaluateDisassemblyAtScale(
     rotationDeg: number;
     firstCutPair: "depth" | "width";
     coreSlabCutMode: "two-sided" | "four-sided";
+    offcutResawMode?: "single-slab" | "gang-flitches";
+    flitchThicknessIn?: number;
+    grainAligned?: boolean;
     kerfIn: number;
     safetyMarginIn: number;
     trimAllowanceIn?: number;
@@ -751,11 +850,16 @@ export function evaluateDisassemblyAtScale(
     kerfIn: options.kerfIn,
     coreSlabCutMode: options.coreSlabCutMode,
     firstCutPair: options.firstCutPair,
+    offcutResawMode: options.offcutResawMode,
+    flitchThicknessIn: options.flitchThicknessIn,
   });
 
   // Add auxiliary shop log flitch slabs in Multi-Log Mode!
   const maxPieceThick = disassembly.pieces.reduce((m, p) => Math.max(m, p.maxThicknessIn), 3.5);
-  const targetAuxThick = Math.max(3.5, maxPieceThick + options.safetyMarginIn + 0.5);
+  const targetAuxThick =
+    options.offcutResawMode === "gang-flitches" && options.flitchThicknessIn
+      ? Math.max(options.flitchThicknessIn, maxPieceThick + options.safetyMarginIn + 0.25)
+      : Math.max(3.5, maxPieceThick + options.safetyMarginIn + 0.5);
   const extraSlabs = [
     ...(options.extraLogs ?? []).flatMap((extraLog) =>
       buildAuxiliaryLogSlabs(extraLog, {
@@ -770,6 +874,7 @@ export function evaluateDisassemblyAtScale(
   const placements = nestPiecesOntoSlabs(disassembly.pieces, allSlabs, {
     kerfIn: options.kerfIn,
     safetyMarginIn: options.safetyMarginIn,
+    grainAligned: options.grainAligned,
   });
 
   // Only keep shop spare slabs that actually received at least one nested piece!
@@ -828,6 +933,9 @@ export function solveMaxDisassemblyScale(
     extraLogs?: LogSpec[];
     firstCutPair: "depth" | "width";
     coreSlabCutMode: "two-sided" | "four-sided";
+    offcutResawMode?: "single-slab" | "gang-flitches";
+    flitchThicknessIn?: number;
+    grainAligned?: boolean;
     kerfIn: number;
     safetyMarginIn: number;
     trimAllowanceIn?: number;

@@ -30,6 +30,7 @@ const MODES: readonly { value: BlockoutMode; label: string; title: string }[] = 
 
 const PRESETS: readonly { key: Exclude<BenchmarkPreset, "none">; label: string; detail: string; testId: string }[] = [
   { key: "octopus-proof", label: "8-Tentacle Octopus", detail: "Offcut limbs", testId: "preset-octopus-proof" },
+  { key: "spiders-lunchbox-proof", label: "Spiders Lunchbox", detail: "2\" gang flitches", testId: "preset-spiders-lunchbox-proof" },
   { key: "leg-lamp-proof", label: "32\" Leg Lamp", detail: "Single log", testId: "preset-leg-lamp-proof" },
   { key: "bear-totem-proof", label: "Bear Totem", detail: "Single log", testId: "preset-bear-totem-proof" },
 ];
@@ -94,6 +95,7 @@ export function ControlRail({ studio }: { studio: BlockoutStudio }) {
               </option>
             ))}
             <option value="preset:octopus-proof">Proof: 8-Tentacle Octopus (Foltz)</option>
+            <option value="preset:spiders-lunchbox-proof">Proof: Spiders Lunchbox · Black Widow &amp; Apple (Foltz)</option>
             <option value="preset:leg-lamp-proof">Proof: 32&quot; Leg Lamp (Single Log)</option>
             <option value="preset:bear-totem-proof">Proof: Standing Bear Totem</option>
           </select>
@@ -210,6 +212,51 @@ export function ControlRail({ studio }: { studio: BlockoutStudio }) {
               { value: "four-sided", label: "4 slabs · A–D" },
             ]}
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <FieldLabel hint="Keep each outside offcut as one thick curved slab, or gang-slice parallel 2&quot; flitches (Foltz spider-leg method)">
+            Offcut resaw
+          </FieldLabel>
+          <Segmented
+            ariaLabel="Offcut resaw mode"
+            value={data.offcutResawMode ?? "single-slab"}
+            onChange={(v) => onUpdate({ offcutResawMode: v })}
+            testIdPrefix="resaw-mode-"
+            options={[
+              { value: "single-slab", label: "Single slabs", title: "1 thick curved-bark offcut on each side" },
+              { value: "gang-flitches", label: "Gang flitches", title: "Resaw outer offcuts into parallel thin flitches (Foltz 2\" method)" },
+            ]}
+          />
+          {data.offcutResawMode === "gang-flitches" ? (
+            <div className="grid grid-cols-2 gap-1.5">
+              <NumberField
+                label={<>Flitch&quot;</>}
+                hint="Thickness of each parallel gang-sliced offcut flitch (e.g. 2.0&quot;–2.5&quot; for spider legs)"
+                testId="flitch-thickness-input"
+                min={1.25}
+                max={6}
+                step={0.25}
+                value={data.flitchThicknessIn ?? 2.25}
+                onChange={(v) => onUpdate({ flitchThicknessIn: Math.max(1.25, Math.min(6, v || 2.25)) })}
+              />
+              <div className="flex items-end">
+                <ToggleChip
+                  checked={Boolean(data.grainAlignedNesting)}
+                  onChange={(checked) => onUpdate({ grainAlignedNesting: checked })}
+                  label="Lock grain ↑"
+                  title="Keep long thin limbs aligned with vertical wood grain (±15°) so legs don't snap across short grain"
+                />
+              </div>
+            </div>
+          ) : (
+            <ToggleChip
+              checked={Boolean(data.grainAlignedNesting)}
+              onChange={(checked) => onUpdate({ grainAlignedNesting: checked })}
+              label="Lock limbs to wood grain ↑"
+              title="Keep long thin limbs aligned with vertical wood grain (±15°) so legs don't snap across short grain"
+            />
+          )}
         </div>
 
         <dl className="border border-black bg-[#fffdf4] px-2 py-1.5 font-mono text-[12px] leading-relaxed">

@@ -608,4 +608,42 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
     const onMainOffcuts = solved.placements.filter((p) => p.slabId?.includes("-slab-")).length;
     expect(onMainOffcuts).toBeGreaterThanOrEqual(3);
   });
+
+  it("Chris Foltz Spiders Lunchbox: gang-slices 2.25\" parallel flitches, locks limbs to wood grain, and fits 10/10 pieces", () => {
+    const spider = getBenchmarkPreset("spiders-lunchbox-proof");
+    const solved = solveMaxDisassemblyScale(spider.mesh, spider.cutPlanes, {
+      primaryLog: spider.recommendedLog,
+      firstCutPair: "width",
+      coreSlabCutMode: "two-sided",
+      offcutResawMode: "gang-flitches",
+      flitchThicknessIn: 2.25,
+      grainAligned: true,
+      kerfIn: 0.375,
+      safetyMarginIn: 0.25,
+      trimAllowanceIn: 1.5,
+      rotationMode: "manual",
+      manualRotationDeg: 0,
+      allowSpareSlabs: true,
+    });
+
+    expect(solved.allPiecesFit).toBe(true);
+    expect(solved.disassembly.failedCutIds).toEqual([]);
+    expect(solved.fittingPieceCount).toBe(10);
+    expect(solved.totalPieceCount).toBe(10);
+
+    // Must produce gang-sliced parallel flitches off the main log (Slab A1, B1, etc.)
+    const gangFlitches = solved.slabs.filter((s) => s.category === "Gang-Sliced Flitch");
+    expect(gangFlitches.length).toBeGreaterThanOrEqual(2);
+    for (const flitch of gangFlitches) {
+      expect(flitch.flatBackThicknessIn).toBeCloseTo(2.25, 2);
+      expect(typeof flitch.flitchMinOffsetIn).toBe("number");
+      expect(typeof flitch.flitchMaxOffsetIn).toBe("number");
+    }
+
+    // Every piece must obey vertical wood grain alignment (0° or 180° ± 15°, never cross-grain 90°/270°!)
+    const allowedGrainAngles = new Set([0, 15, 165, 180, 195, 345]);
+    for (const pl of solved.placements) {
+      expect(allowedGrainAngles.has(pl.rotationDeg)).toBe(true);
+    }
+  });
 });

@@ -28,7 +28,13 @@ export type CutPlaneSpec = z.infer<typeof cutPlaneSpecSchema>;
 export const blockoutModeSchema = z.enum(["single", "disassembly", "competition", "multi-log"]);
 export type BlockoutMode = z.infer<typeof blockoutModeSchema>;
 
-export const benchmarkPresetSchema = z.enum(["none", "octopus-proof", "leg-lamp-proof", "bear-totem-proof"]);
+export const benchmarkPresetSchema = z.enum([
+  "none",
+  "octopus-proof",
+  "spiders-lunchbox-proof",
+  "leg-lamp-proof",
+  "bear-totem-proof",
+]);
 export type BenchmarkPreset = z.infer<typeof benchmarkPresetSchema>;
 
 export const blockoutNodeDataSchema = z.object({
@@ -51,6 +57,15 @@ export const blockoutNodeDataSchema = z.object({
   cropTopPct: z.number().min(0).max(0.45).default(0),
   firstCutPair: z.enum(["depth", "width"]).default("width"),
   coreSlabCutMode: z.enum(["two-sided", "four-sided"]).default("two-sided"),
+  /**
+   * "single-slab": keep 1 thick curved-bark offcut on each side (Slab A / B, e.g. Octopus tentacles).
+   * "gang-flitches": resaw both outer offcuts into multiple parallel thin flitches (Chris Foltz 2" spider-leg method).
+   */
+  offcutResawMode: z.enum(["single-slab", "gang-flitches"]).default("single-slab"),
+  /** Target thickness (inches) of each gang-sliced parallel offcut flitch (e.g. 2.0"–2.5" for spider legs). */
+  flitchThicknessIn: z.number().min(1).max(8).default(2.25),
+  /** Lock limb nesting along the vertical wood grain (±15°) so thin legs/stems never snap across short grain. */
+  grainAlignedNesting: z.boolean().default(false),
   /**
    * "fill-log" (default shop workflow): maximize the Core to fill 100% of the main log, pack as many limbs
    * as fit onto Slab A/B, and automatically allocate Shop Spare Slabs for any overflow limbs.
@@ -226,8 +241,8 @@ export type OffcutSlab = {
   label: string;
   /** Categorizes which exact big chainsaw cut removed this piece from the log (e.g. "Cut 1 (+Right Side)"). */
   sourceCutLabel: string;
-  /** Material category for shop tracking (e.g. "Primary Side Offcut", "Secondary Front/Back Offcut", "Auxiliary Log Flitch", "Shop Spare Slab"). */
-  category: "Primary Side Offcut" | "Secondary Offcut" | "Auxiliary Log Flitch" | "Shop Spare Slab";
+  /** Material category for shop tracking (e.g. "Primary Side Offcut", "Gang-Sliced Flitch", "Secondary Offcut", "Auxiliary Log Flitch", "Shop Spare Slab"). */
+  category: "Primary Side Offcut" | "Gang-Sliced Flitch" | "Secondary Offcut" | "Auxiliary Log Flitch" | "Shop Spare Slab";
   side: "A" | "B" | "C" | "D" | "FULL";
   /** Flat inside face height = log height (inches). */
   heightIn: number;

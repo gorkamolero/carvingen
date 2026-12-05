@@ -208,6 +208,9 @@ export function useBlockoutStudio({
       return solveMultiLogPlan(resolvedSource.mesh, effectiveCutPlanes, data.logs, {
         firstCutPair: data.firstCutPair,
         coreSlabCutMode: data.coreSlabCutMode,
+        offcutResawMode: data.offcutResawMode,
+        flitchThicknessIn: data.flitchThicknessIn,
+        grainAligned: data.grainAlignedNesting,
         kerfIn: data.kerfIn,
         safetyMarginIn: data.safetyMarginIn,
         trimAllowanceIn: data.trimAllowanceIn,
@@ -223,6 +226,9 @@ export function useBlockoutStudio({
       primaryLog: data.primaryLog,
       firstCutPair: data.firstCutPair,
       coreSlabCutMode: data.coreSlabCutMode,
+      offcutResawMode: data.offcutResawMode,
+      flitchThicknessIn: data.flitchThicknessIn,
+      grainAligned: data.grainAlignedNesting,
       kerfIn: data.kerfIn,
       safetyMarginIn: data.safetyMarginIn,
       trimAllowanceIn: data.trimAllowanceIn,
@@ -241,6 +247,9 @@ export function useBlockoutStudio({
     data.primaryLog,
     data.firstCutPair,
     data.coreSlabCutMode,
+    data.offcutResawMode,
+    data.flitchThicknessIn,
+    data.grainAlignedNesting,
     data.scaleStrategy,
     data.kerfIn,
     data.safetyMarginIn,
@@ -301,13 +310,15 @@ export function useBlockoutStudio({
         candidates.push({ id: src.nodeId, name: src.label, mesh: m });
       }
     }
-    // Always include the 3 shop benchmark candidates when fewer than 3 wired meshes exist so Competition Mode is immediately verifiable
+    // Always include the shop benchmark candidates when fewer than 3 wired meshes exist so Competition Mode is immediately verifiable
     if (candidates.length < 3) {
       const octo = getBenchmarkPreset("octopus-proof");
+      const spider = getBenchmarkPreset("spiders-lunchbox-proof");
       const lamp = getBenchmarkPreset("leg-lamp-proof");
       const bear = getBenchmarkPreset("bear-totem-proof");
       candidates.push(
         { id: "octopus-proof", name: octo.mesh.name, mesh: octo.mesh, cutPlanes: octo.cutPlanes },
+        { id: "spiders-lunchbox-proof", name: spider.mesh.name, mesh: spider.mesh, cutPlanes: spider.cutPlanes },
         { id: "bear-totem-proof", name: bear.mesh.name, mesh: bear.mesh },
         { id: "leg-lamp-proof", name: lamp.mesh.name, mesh: lamp.mesh },
       );
@@ -315,11 +326,14 @@ export function useBlockoutStudio({
     return rankCompetitionDesigns(data.primaryLog, candidates, {
       firstCutPair: data.firstCutPair,
       coreSlabCutMode: data.coreSlabCutMode,
+      offcutResawMode: data.offcutResawMode,
+      flitchThicknessIn: data.flitchThicknessIn,
+      grainAligned: data.grainAlignedNesting,
       kerfIn: data.kerfIn,
       safetyMarginIn: data.safetyMarginIn,
       trimAllowanceIn: data.trimAllowanceIn,
     });
-  }, [tab, data.mode, wiredSources, loadedMeshes, data.primaryLog, data.firstCutPair, data.coreSlabCutMode, data.kerfIn, data.safetyMarginIn, data.trimAllowanceIn]);
+  }, [tab, data.mode, wiredSources, loadedMeshes, data.primaryLog, data.firstCutPair, data.coreSlabCutMode, data.offcutResawMode, data.flitchThicknessIn, data.grainAlignedNesting, data.kerfIn, data.safetyMarginIn, data.trimAllowanceIn]);
 
   // Keep selected slab valid
   const selectedSlab = useMemo(() => {
@@ -350,8 +364,9 @@ export function useBlockoutStudio({
       placements: disassemblySolve.placements,
       pxPerInch: 18,
       oculusMode,
+      grainAligned: data.grainAlignedNesting,
     });
-  }, [isClient, tab, selectedSlab, disassemblySolve, oculusMode]);
+  }, [isClient, tab, selectedSlab, disassemblySolve, oculusMode, data.grainAlignedNesting]);
 
   /** The exact template sheets a 1:1 PDF export contains, at any raster density. */
   const collectPdfSheets = (scope: PdfScope, pxPerInch: number): TemplateSheetSpec[] => {
@@ -383,6 +398,7 @@ export function useBlockoutStudio({
               placements: disassemblySolve.placements,
               pxPerInch,
               oculusMode: false,
+              grainAligned: data.grainAlignedNesting,
             }),
           );
         }
@@ -429,8 +445,10 @@ export function useBlockoutStudio({
       kerfIn: data.kerfIn,
       coreSlabCutMode: data.coreSlabCutMode,
       firstCutPair: data.firstCutPair,
+      offcutResawMode: data.offcutResawMode,
+      flitchThicknessIn: data.flitchThicknessIn,
     });
-  }, [disassemblySolve, activeLog, activeAnalysis, data.kerfIn, data.coreSlabCutMode, data.firstCutPair]);
+  }, [disassemblySolve, activeLog, activeAnalysis, data.kerfIn, data.coreSlabCutMode, data.firstCutPair, data.offcutResawMode, data.flitchThicknessIn]);
 
   const metrics = useMemo<StudioMetrics>(() => {
     const missedCuts = disassemblySolve?.disassembly.failedCutIds?.length ?? 0;
@@ -516,6 +534,8 @@ export function useBlockoutStudio({
       primaryLog: octo.recommendedLog,
       firstCutPair: "width",
       coreSlabCutMode: "two-sided",
+      offcutResawMode: "single-slab",
+      grainAlignedNesting: false,
       lockedTargetHeightIn: null,
       cropBottomPct: 0,
       cropTopPct: 0,
@@ -523,6 +543,29 @@ export function useBlockoutStudio({
       cutPlanes: octo.cutPlanes,
       sliceHeightsIn: [0, 12, 24, 36, 45],
     });
+  };
+
+  const applySpidersLunchboxProof = () => {
+    const spider = getBenchmarkPreset("spiders-lunchbox-proof");
+    onUpdate({
+      mode: "disassembly",
+      benchmarkPreset: "spiders-lunchbox-proof",
+      selectedDesignId: null,
+      primaryLog: spider.recommendedLog,
+      firstCutPair: "width",
+      coreSlabCutMode: "two-sided",
+      offcutResawMode: "gang-flitches",
+      flitchThicknessIn: 2.25,
+      grainAlignedNesting: true,
+      scaleStrategy: "fill-log",
+      lockedTargetHeightIn: null,
+      cropBottomPct: 0,
+      cropTopPct: 0,
+      disassemblyScaleOverride: null,
+      cutPlanes: spider.cutPlanes,
+      sliceHeightsIn: [0, 10, 20, 30, 40],
+    });
+    setActiveSliceHeight(20);
   };
 
   const applyLegLampProof = () => {
@@ -560,6 +603,7 @@ export function useBlockoutStudio({
 
   const applyPreset = (preset: Exclude<BenchmarkPreset, "none">) => {
     if (preset === "octopus-proof") applyOctopusProof();
+    else if (preset === "spiders-lunchbox-proof") applySpidersLunchboxProof();
     else if (preset === "leg-lamp-proof") applyLegLampProof();
     else applyBearTotemProof();
   };
@@ -623,6 +667,7 @@ export function useBlockoutStudio({
         placements: disassemblySolve.placements,
         pxPerInch: 40,
         oculusMode: true,
+        grainAligned: data.grainAlignedNesting,
       });
       downloadCanvasPng(hiRes.canvas, `carvingen-${selectedSlab.side.toLowerCase()}-oculus.png`);
       setExportStatus(`Saved ${selectedSlab.label} Oculus PNG`);

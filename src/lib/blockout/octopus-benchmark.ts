@@ -510,6 +510,334 @@ export function buildBearTotemBenchmark(): {
   };
 }
 
+/**
+ * Builds the procedural **Chris Foltz "Spiders Lunchbox"** proof-of-concept sculpture
+ * modeled directly after Hank's Kentucky class chalkboard (IMG_3605) & finished walk-around (IMG_1848):
+ * - Sculpted live-edge base slab
+ * - Eaten Giant Apple Core (flared crown, deeply hollowed bite waist, bulbous base, emerging worm & snail)
+ * - Black Widow spider body clinging behind the core (hourglass abdomen + cephalothorax + eye cluster)
+ * - 8 towering sleek spider legs with sharp "Bend Point" knees + arching Apple Stem + chewed Leaf,
+ *   all detached onto flat joinery planes designed for **2.25" gang-sliced parallel flitches**
+ *   with **lengthwise wood grain lock**!
+ */
+export function buildSpidersLunchboxProofBenchmark(): {
+  mesh: NormalizedMesh;
+  cutPlanes: CutPlaneSpec[];
+  recommendedLog: LogSpec;
+} {
+  const root = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial();
+
+  // 1) Live-edge sculpted base (compact ~9.4" width × ~16.5" depth so core rises tall inside a 48"×24"→22" log!)
+  const baseSlab = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.8, 3.6, 20), mat);
+  baseSlab.scale.set(1.0, 1.0, 1.72);
+  baseSlab.position.set(0, 1.8, -0.4);
+  root.add(baseSlab);
+
+  // 2) Giant Eaten Apple Core (front half of core slab, z = +3.2, y = 3.4..34.0)
+  const appleProfile = [
+    new THREE.Vector2(0.01, 0),
+    new THREE.Vector2(3.6, 0.3),
+    new THREE.Vector2(4.7, 3.4),
+    new THREE.Vector2(4.4, 7.2),
+    new THREE.Vector2(2.4, 11.4),
+    new THREE.Vector2(1.75, 15.8), // deep hollowed bite waist -> huge Step 3 Set Depth pocket!
+    new THREE.Vector2(2.35, 20.4),
+    new THREE.Vector2(4.5, 24.4),
+    new THREE.Vector2(4.75, 28.0),
+    new THREE.Vector2(3.4, 30.4),
+    new THREE.Vector2(0.01, 30.6),
+  ];
+  const appleCore = new THREE.Mesh(new THREE.LatheGeometry(appleProfile, 24), mat);
+  appleCore.scale.set(0.95, 1.0, 1.0);
+  appleCore.position.set(0, 3.4, 3.2);
+  root.add(appleCore);
+
+  // Emerging worm curling out of the apple bite channel
+  const wormGeom = createTubeAlongCurve(
+    [
+      [0.4, 17.0, 4.2],
+      [1.2, 17.8, 6.4],
+      [1.7, 20.6, 7.4],
+      [1.0, 23.0, 6.8],
+    ],
+    0.68,
+    0.4,
+    10,
+    14,
+    0.88,
+  );
+  root.add(new THREE.Mesh(wormGeom, mat));
+
+  // Small snail shell perched at the apple base
+  const snail = new THREE.Mesh(new THREE.SphereGeometry(1.25, 12, 10), mat);
+  snail.position.set(2.9, 5.0, 6.1);
+  root.add(snail);
+
+  // 3) Black Widow Body (rear half of core slab, clinging behind the apple core)
+  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(4.0, 18, 14), mat);
+  abdomen.scale.set(0.96, 1.18, 1.08);
+  abdomen.position.set(0, 13.0, -4.4);
+  root.add(abdomen);
+
+  // Raised hourglass boss on the back of the widow's abdomen (Step 3 proud feature)
+  const hourglassTop = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.0, 6), mat);
+  hourglassTop.rotation.x = Math.PI;
+  hourglassTop.position.set(0, 14.2, -8.5);
+  root.add(hourglassTop);
+  const hourglassBot = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.0, 6), mat);
+  hourglassBot.position.set(0, 11.8, -8.5);
+  root.add(hourglassBot);
+
+  // Cephalothorax + eye cluster leaning toward the apple core
+  const cephalo = new THREE.Mesh(new THREE.SphereGeometry(2.5, 14, 12), mat);
+  cephalo.scale.set(0.95, 0.95, 1.18);
+  cephalo.position.set(0, 19.2, -1.0);
+  root.add(cephalo);
+
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 8), mat);
+    eye.position.set(s * 1.05, 20.0, 1.1);
+    root.add(eye);
+  }
+
+  // 4) 8 Towering Jointed Spider Legs (with crisp Chris Foltz "Bend Point" knees!)
+  //    + Arching Apple Stem + Worm-Chewed Leaf — all sized for 2.25" gang-sliced flitches!
+  const legBlueprints: TentacleBlueprint[] = [
+    // #1: Front-Right Towering Leg (arches high above apple crown, bends down toward front)
+    {
+      index: 1,
+      label: "Leg #1 (Front Right · Bend Point)",
+      root: [4.6, 22.0, 0.0],
+      outDir: [0.88, 0.44, 0.18],
+      points: [
+        [2.2, 20.0, -0.8],
+        [5.0, 22.6, 0.1],
+        [8.2, 36.2, 1.4],
+        [9.6, 45.2, 2.4], // Bend Point knee
+        [10.8, 36.0, 4.8],
+        [11.4, 25.5, 6.2],
+      ],
+      baseRadius: 0.85,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #2: Front-Left Towering Leg
+    {
+      index: 2,
+      label: "Leg #2 (Front Left · Bend Point)",
+      root: [-4.6, 22.0, 0.0],
+      outDir: [-0.88, 0.44, 0.18],
+      points: [
+        [-2.2, 20.0, -0.8],
+        [-5.0, 22.6, 0.1],
+        [-8.2, 36.2, 1.4],
+        [-9.6, 45.2, 2.4], // Bend Point knee
+        [-10.8, 36.0, 4.8],
+        [-11.4, 25.5, 6.2],
+      ],
+      baseRadius: 0.85,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #3: Mid-Front Right Arch Leg
+    {
+      index: 3,
+      label: "Leg #3 (Mid-Front Right · Bend Point)",
+      root: [4.8, 20.0, -2.0],
+      outDir: [0.95, 0.3, -0.05],
+      points: [
+        [2.3, 19.0, -1.8],
+        [5.2, 20.4, -2.1],
+        [11.4, 32.8, -1.6],
+        [13.8, 40.0, -1.0], // Bend Point knee
+        [15.4, 26.0, 1.2],
+        [16.2, 11.4, 3.0],
+      ],
+      baseRadius: 0.86,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #4: Mid-Front Left Arch Leg
+    {
+      index: 4,
+      label: "Leg #4 (Mid-Front Left · Bend Point)",
+      root: [-4.8, 20.0, -2.0],
+      outDir: [-0.95, 0.3, -0.05],
+      points: [
+        [-2.3, 19.0, -1.8],
+        [-5.2, 20.4, -2.1],
+        [-11.4, 32.8, -1.6],
+        [-13.8, 40.0, -1.0], // Bend Point knee
+        [-15.4, 26.0, 1.2],
+        [-16.2, 11.4, 3.0],
+      ],
+      baseRadius: 0.86,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #5: Mid-Back Right Sweep Leg
+    {
+      index: 5,
+      label: "Leg #5 (Mid-Back Right · Bend Point)",
+      root: [4.9, 17.4, -4.0],
+      outDir: [0.94, 0.22, -0.24],
+      points: [
+        [2.4, 17.0, -3.2],
+        [5.3, 17.8, -4.2],
+        [12.2, 27.2, -5.0],
+        [14.8, 32.8, -5.6], // Bend Point knee
+        [16.0, 18.8, -3.8],
+        [16.4, 5.2, -2.4],
+      ],
+      baseRadius: 0.85,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #6: Mid-Back Left Sweep Leg
+    {
+      index: 6,
+      label: "Leg #6 (Mid-Back Left · Bend Point)",
+      root: [-4.9, 17.4, -4.0],
+      outDir: [-0.94, 0.22, -0.24],
+      points: [
+        [-2.4, 17.0, -3.2],
+        [-5.3, 17.8, -4.2],
+        [-12.2, 27.2, -5.0],
+        [-14.8, 32.8, -5.6], // Bend Point knee
+        [-16.0, 18.8, -3.8],
+        [-16.4, 5.2, -2.4],
+      ],
+      baseRadius: 0.85,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #7: Rear Right Brace Leg
+    {
+      index: 7,
+      label: "Leg #7 (Rear Right · Bend Point)",
+      root: [4.7, 15.0, -6.4],
+      outDir: [0.86, 0.14, -0.49],
+      points: [
+        [2.4, 14.8, -5.0],
+        [5.1, 15.2, -6.7],
+        [10.6, 22.0, -8.8],
+        [12.6, 25.6, -9.6], // Bend Point knee
+        [13.4, 14.0, -8.8],
+        [13.8, 3.2, -7.8],
+      ],
+      baseRadius: 0.84,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #8: Rear Left Brace Leg
+    {
+      index: 8,
+      label: "Leg #8 (Rear Left · Bend Point)",
+      root: [-4.7, 15.0, -6.4],
+      outDir: [-0.86, 0.14, -0.49],
+      points: [
+        [-2.4, 14.8, -5.0],
+        [-5.1, 15.2, -6.7],
+        [-10.6, 22.0, -8.8],
+        [-12.6, 25.6, -9.6], // Bend Point knee
+        [-13.4, 14.0, -8.8],
+        [-13.8, 3.2, -7.8],
+      ],
+      baseRadius: 0.84,
+      tipRadius: 0.32,
+      flatness: 0.62,
+    },
+    // #9: Arching Apple Stem (CF signature tip — clean above apple crown top at y=34.0!)
+    {
+      index: 9,
+      label: "Apple Stem (Arched · CF Tip)",
+      root: [0, 35.0, 3.4],
+      outDir: [0.0, 0.98, 0.18],
+      points: [
+        [0, 32.8, 3.2],
+        [0, 35.4, 3.5],
+        [0.1, 41.2, 4.4],
+        [0.2, 46.8, 5.4],
+        [0.2, 49.0, 5.9],
+      ],
+      baseRadius: 0.72,
+      tipRadius: 0.82,
+      flatness: 0.65,
+    },
+    // #10: Worm-Chewed Apple Leaf (sweeps cleanly off the front-upper crown rim)
+    {
+      index: 10,
+      label: "Apple Leaf (Chewed)",
+      root: [0.0, 34.8, 7.6],
+      outDir: [0.0, 0.32, 0.95],
+      points: [
+        [0.0, 33.4, 5.2],
+        [0.0, 35.0, 8.0],
+        [0.1, 36.8, 11.4],
+        [0.1, 37.2, 14.6],
+        [0.1, 35.8, 17.0],
+      ],
+      baseRadius: 0.82,
+      tipRadius: 0.32,
+      flatness: 0.52,
+    },
+  ];
+
+  for (const bp of legBlueprints) {
+    const geom = createTubeAlongCurve(bp.points, bp.baseRadius, bp.tipRadius, 12, 20, bp.flatness);
+    root.add(new THREE.Mesh(geom, mat));
+  }
+
+  const rawPositions = extractTrianglesFromObject3D(root);
+  const mesh = normalizeTriangleSoup(rawPositions, "Spiders Lunchbox · Black Widow & Apple (Foltz)");
+
+  let rawMinX = Infinity, rawMaxX = -Infinity, rawMinY = Infinity, rawMaxY = -Infinity, rawMinZ = Infinity, rawMaxZ = -Infinity;
+  for (let i = 0; i < rawPositions.length; i += 3) {
+    const x = rawPositions[i]!, y = rawPositions[i + 1]!, z = rawPositions[i + 2]!;
+    if (x < rawMinX) rawMinX = x;
+    if (x > rawMaxX) rawMaxX = x;
+    if (y < rawMinY) rawMinY = y;
+    if (y > rawMaxY) rawMaxY = y;
+    if (z < rawMinZ) rawMinZ = z;
+    if (z > rawMaxZ) rawMaxZ = z;
+  }
+  const cx = (rawMinX + rawMaxX) / 2;
+  const cz = (rawMinZ + rawMaxZ) / 2;
+  const invH = 1 / Math.max(rawMaxY - rawMinY, 1e-5);
+
+  const cutPlanes: CutPlaneSpec[] = legBlueprints.map((bp) => {
+    const nl = Math.hypot(bp.outDir[0], bp.outDir[1], bp.outDir[2]) || 1;
+    const normal: Vec3 = [bp.outDir[0] / nl, bp.outDir[1] / nl, bp.outDir[2] / nl];
+    const origin: Vec3 = [
+      (bp.root[0] - cx) * invH,
+      (bp.root[1] - rawMinY) * invH,
+      (bp.root[2] - cz) * invH,
+    ];
+    return {
+      id: `spider-piece-${bp.index}`,
+      index: bp.index,
+      label: bp.label,
+      origin,
+      normal,
+      radius: 0.036,
+      enabled: true,
+    };
+  });
+
+  return {
+    mesh,
+    cutPlanes,
+    recommendedLog: {
+      id: "log-spider",
+      name: "Spiders Lunchbox Log (48\" × 24\"→22\")",
+      heightIn: 48,
+      baseDiameterIn: 24,
+      topDiameterIn: 22,
+    },
+  };
+}
+
 const cachedBenchmarks = new Map<
   Exclude<BenchmarkPreset, "none">,
   { mesh: NormalizedMesh; cutPlanes: CutPlaneSpec[]; recommendedLog: LogSpec }
@@ -521,6 +849,11 @@ export function getBenchmarkPreset(preset: Exclude<BenchmarkPreset, "none">) {
 
   if (preset === "octopus-proof") {
     const built = buildOctopusProofBenchmark();
+    cachedBenchmarks.set(preset, built);
+    return built;
+  }
+  if (preset === "spiders-lunchbox-proof") {
+    const built = buildSpidersLunchboxProofBenchmark();
     cachedBenchmarks.set(preset, built);
     return built;
   }

@@ -168,12 +168,14 @@ export function ToggleChip({
   checked,
   onChange,
   testId,
+  title,
   dark = false,
 }: {
   label: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
   testId?: string;
+  title?: string;
   dark?: boolean;
 }) {
   return (
@@ -182,6 +184,7 @@ export function ToggleChip({
       role="switch"
       aria-checked={checked}
       data-testid={testId}
+      title={title}
       onClick={() => onChange(!checked)}
       className={clsx(
         "flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-[12.5px] font-semibold sm:gap-2 sm:px-2.5",

@@ -23,6 +23,9 @@ export function rankCompetitionDesigns(
   options: {
     firstCutPair: "depth" | "width";
     coreSlabCutMode: "two-sided" | "four-sided";
+    offcutResawMode?: "single-slab" | "gang-flitches";
+    flitchThicknessIn?: number;
+    grainAligned?: boolean;
     kerfIn: number;
     safetyMarginIn: number;
     trimAllowanceIn?: number;
@@ -36,6 +39,9 @@ export function rankCompetitionDesigns(
         primaryLog: lotteryLog,
         firstCutPair: options.firstCutPair,
         coreSlabCutMode: options.coreSlabCutMode,
+        offcutResawMode: options.offcutResawMode,
+        flitchThicknessIn: options.flitchThicknessIn,
+        grainAligned: options.grainAligned,
         kerfIn: options.kerfIn,
         safetyMarginIn: options.safetyMarginIn,
         trimAllowanceIn: options.trimAllowanceIn,
@@ -113,6 +119,9 @@ export function solveMultiLogPlan(
   options: {
     firstCutPair: "depth" | "width";
     coreSlabCutMode: "two-sided" | "four-sided";
+    offcutResawMode?: "single-slab" | "gang-flitches";
+    flitchThicknessIn?: number;
+    grainAligned?: boolean;
     kerfIn: number;
     safetyMarginIn: number;
     trimAllowanceIn?: number;

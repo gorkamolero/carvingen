@@ -123,6 +123,13 @@ export function LogEndFigure({ m }: { m: StudioMetrics }) {
   const fourSided = m.coreSlabCutMode === "four-sided";
   const firstIsX = first.axis === "width";
   const curved = m.slabs.filter((sl) => sl.side !== "FULL");
+  // Group gang-sliced flitches (e.g. Slab A1, A2) by side so each side draws once with its parallel resaw lines!
+  const sideGroups = (["A", "B", "C", "D"] as const)
+    .map((side) => ({
+      side,
+      slabs: curved.filter((sl) => sl.side === side),
+    }))
+    .filter((g) => g.slabs.length > 0);
 
   const coreHalfX = firstIsX ? firstPx : fourSided ? secondPx : R + 2;
   const coreHalfY = firstIsX ? (fourSided ? secondPx : R + 2) : firstPx;
@@ -138,11 +145,10 @@ export function LogEndFigure({ m }: { m: StudioMetrics }) {
     return { x: cx - lateral, y: y0, width: lateral * 2, height: R + 2 - offset };
   };
 
-  const chord = (dir: SlabDirection, primary: boolean): [number, number, number, number] => {
-    const offset = primary ? firstPx : secondPx;
-    const halfLen = Math.min(Math.sqrt(Math.max(0, R * R - offset * offset)), primary ? R : firstPx);
-    if (dir.dx !== 0) return [cx + dir.dx * offset, cy - halfLen, cx + dir.dx * offset, cy + halfLen];
-    return [cx - halfLen, cy + dir.dy * offset, cx + halfLen, cy + dir.dy * offset];
+  const chordAtOffset = (dir: SlabDirection, offsetPx: number, primary: boolean): [number, number, number, number] => {
+    const halfLen = Math.min(Math.sqrt(Math.max(0, R * R - offsetPx * offsetPx)), primary ? R : firstPx);
+    if (dir.dx !== 0) return [cx + dir.dx * offsetPx, cy - halfLen, cx + dir.dx * offsetPx, cy + halfLen];
+    return [cx - halfLen, cy + dir.dy * offsetPx, cx + halfLen, cy + dir.dy * offsetPx];
   };
 
   return (
@@ -151,40 +157,59 @@ export function LogEndFigure({ m }: { m: StudioMetrics }) {
         <clipPath id={`${clipBase}-core`}>
           <rect x={cx - coreHalfX} y={cy - coreHalfY} width={coreHalfX * 2} height={coreHalfY * 2} />
         </clipPath>
-        {curved.map((sl) => {
-          const dir = slabDirection(sl.side, first.axis);
+        {sideGroups.map((g) => {
+          const dir = slabDirection(g.side, first.axis);
           if (!dir) return null;
-          const rect = slabRect(dir, sl.side === "A" || sl.side === "B");
+          const rect = slabRect(dir, g.side === "A" || g.side === "B");
           return (
-            <clipPath key={sl.id} id={`${clipBase}-${sl.side}`}>
+            <clipPath key={g.side} id={`${clipBase}-${g.side}`}>
               <rect {...rect} />
             </clipPath>
           );
         })}
       </defs>
 
-      {/* Offcut slabs, pulled away from the core */}
-      {curved.map((sl) => {
-        const dir = slabDirection(sl.side, first.axis);
+      {/* Offcut slabs (and any gang-sliced parallel flitch cuts), pulled away from the core */}
+      {sideGroups.map((g) => {
+        const sl = g.slabs[0]!;
+        const dir = slabDirection(g.side, first.axis);
         if (!dir) return null;
-        const primary = sl.side === "A" || sl.side === "B";
-        const [x1, y1, x2, y2] = chord(dir, primary);
-        const nested = slabPlacements(m, sl).length;
+        const primary = g.side === "A" || g.side === "B";
+        const [x1, y1, x2, y2] = chordAtOffset(dir, primary ? firstPx : secondPx, primary);
+        const nested = g.slabs.reduce((acc, item) => acc + slabPlacements(m, item).length, 0);
+        const isGang = g.slabs.length > 1;
         const labelX = cx + dir.dx * (R + gap + 9);
         const labelY = cy + dir.dy * (R + gap + 12);
         const anchor = dir.dx > 0 ? "start" : dir.dx < 0 ? "end" : "middle";
         const lines = [
-          `SLAB ${sl.side}`,
-          slabCutName(sl).toUpperCase(),
+          isGang ? `SLABS ${g.side}1–${g.side}${g.slabs.length}` : `SLAB ${g.side}`,
+          isGang ? `${g.slabs.length} PARALLEL CUTS` : slabCutName(sl).toUpperCase(),
           nested > 0 ? `${nested} LIMB${nested === 1 ? "" : "S"}` : m.hasLimbs ? "SPARE" : "STOCK",
         ];
         return (
-          <g key={sl.id}>
+          <g key={g.side}>
             <g transform={`translate(${dir.dx * gap} ${dir.dy * gap})`}>
-              <g clipPath={`url(#${clipBase}-${sl.side})`}>
+              <g clipPath={`url(#${clipBase}-${g.side})`}>
                 <circle cx={cx} cy={cy} r={R} fill={slabColor(sl)} stroke={BARK} strokeWidth={5} />
               </g>
               <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={INK} strokeWidth={2.5} />
+              {/* Chris Foltz chalkboard gang-flitch resaw lines */}
+              {g.slabs.slice(1).map((flitch) => {
+                const offPx = Math.min(R * 0.96, flitch.cutOffsetIn * s);
+                const [fx1, fy1, fx2, fy2] = chordAtOffset(dir, offPx, primary);
+                return (
+                  <line
+                    key={flitch.id}
+                    x1={fx1}
+                    y1={fy1}
+                    x2={fx2}
+                    y2={fy2}
+                    stroke={INK}
+                    strokeWidth={1.8}
+                    strokeDasharray="4 2"
+                  />
+                );
+              })}
             </g>
             {dir.dx !== 0 ? (
               <text x={labelX} y={cy - 12} textAnchor={anchor} fontFamily={MONO} fontWeight={800} fill={INK}>

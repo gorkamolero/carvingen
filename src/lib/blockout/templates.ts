@@ -508,8 +508,9 @@ export function renderOffcutSlabTemplate(options: {
   placements: NestedPlacement[];
   pxPerInch?: number;
   oculusMode?: boolean;
+  grainAligned?: boolean;
 }): TemplateSheetSpec {
-  const { slab, placements, pxPerInch = 22, oculusMode = false } = options;
+  const { slab, placements, pxPerInch = 22, oculusMode = false, grainAligned = false } = options;
   const slabPlacements = placements.filter((p) => p.slabId === slab.id && p.fits);
 
   const halfWMax = Math.max(slab.flatHalfWidthBaseIn, slab.flatHalfWidthTopIn, 4);
@@ -724,6 +725,29 @@ export function renderOffcutSlabTemplate(options: {
   ctx.moveTo(barX, barY);
   ctx.lineTo(barX + 6 * pxPerInch, barY);
   ctx.stroke();
+  // Vertical Wood Grain Direction Arrow along left margin (critical for gang-sliced spider legs & thin limbs!)
+  ctx.save();
+  const gx = Math.max(16, toX(-halfWMax) - pxPerInch * 0.85);
+  const gyTop = toY(slab.heightIn * 0.72);
+  const gyBot = toY(slab.heightIn * 0.28);
+  const grainStroke = grainAligned ? (oculusMode ? "#ffd400" : "#c2410c") : oculusMode ? "#94a3b8" : "#475569";
+  ctx.strokeStyle = grainStroke;
+  ctx.fillStyle = grainStroke;
+  ctx.lineWidth = grainAligned ? 2.6 : 1.8;
+  ctx.beginPath();
+  ctx.moveTo(gx, gyBot);
+  ctx.lineTo(gx, gyTop);
+  ctx.moveTo(gx - 5, gyTop + 8);
+  ctx.lineTo(gx, gyTop);
+  ctx.lineTo(gx + 5, gyTop + 8);
+  ctx.stroke();
+  ctx.translate(gx - 6, (gyTop + gyBot) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.font = `800 ${Math.max(9, Math.round(pxPerInch * 0.36))}px ui-monospace, monospace`;
+  ctx.fillText(grainAligned ? "WOOD GRAIN ↑ (LOCKED)" : "WOOD GRAIN ↑", 0, 0);
+  ctx.restore();
+
   ctx.font = `700 ${Math.max(10, Math.round(pxPerInch * 0.4))}px ui-monospace, monospace`;
   ctx.fillText(`6" SCALE BAR · SOLID = ROUGH BLANK (+TRIM TAIL) · DASHED = NET FINISHED`, barX + 6 * pxPerInch + 8, barY + 4);
   ctx.restore();

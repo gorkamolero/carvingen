@@ -78,14 +78,16 @@ export function slabSideName(slab: OffcutSlab): string {
   return match ? match[1]! : slab.label;
 }
 
-/** `Cut 1 (+Right Side) → Slab A` → `Cut 1`. */
+/** `Cut 1a (+Right Flitch #1) → Slab A1` → `Cut 1a`. */
 export function slabCutName(slab: OffcutSlab): string {
-  const match = /^(Cut \d+)/.exec(slab.sourceCutLabel);
+  const match = /^(Cut \d+[a-z]?)/i.exec(slab.sourceCutLabel);
   return match ? match[1]! : slab.category;
 }
 
 export function slabShortName(slab: OffcutSlab): string {
-  return slab.side === "FULL" ? slab.label : `Slab ${slab.side}`;
+  if (slab.side === "FULL") return slab.label;
+  const match = /^(Slab [A-D]\d*)/i.exec(slab.label);
+  return match ? match[1]! : `Slab ${slab.side}`;
 }
 
 export function slabPlacements(m: Pick<StudioMetrics, "placements">, slab: OffcutSlab): NestedPlacement[] {
