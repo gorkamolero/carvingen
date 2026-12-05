@@ -12,22 +12,38 @@ function signature(password: string, expires: string) {
   return createHmac("sha256", password).update(`carvingen-session:${expires}`).digest("base64url");
 }
 
+function configuredPasscodes(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
 export function startSession(candidate: unknown) {
-  const password = process.env.CARVINGEN_ACCESS_PASSWORD;
-  if (!password || typeof candidate !== "string" || candidate.length > 512 || !equal(candidate, password)) return null;
+  const raw = process.env.CARVINGEN_ACCESS_PASSWORD;
+  const passcodes = configuredPasscodes(raw);
+  if (!raw || passcodes.length === 0 || typeof candidate !== "string" || candidate.length > 512) return null;
+
+  const trimmed = candidate.trim();
+  let matched = false;
+  for (const passcode of passcodes) {
+    if (equal(trimmed, passcode)) matched = true;
+  }
+  if (!matched) return null;
 
   const expires = String(Math.floor(Date.now() / 1000) + SESSION_SECONDS);
-  return `${expires}.${signature(password, expires)}`;
+  return `${expires}.${signature(raw, expires)}`;
 }
 
 export function hasAccess(cookie: string | null | undefined) {
-  const password = process.env.CARVINGEN_ACCESS_PASSWORD;
-  if (!password) return process.env.VERCEL !== "1";
+  const raw = process.env.CARVINGEN_ACCESS_PASSWORD;
+  if (!raw || configuredPasscodes(raw).length === 0) return process.env.VERCEL !== "1";
   if (!cookie || cookie.length > 64) return false;
 
   const [expires, supplied] = cookie.split(".");
   return /^\d+$/.test(expires) && Number(expires) > Date.now() / 1000
-    && !!supplied && equal(cookie, `${expires}.${signature(password, expires)}`);
+    && !!supplied && equal(cookie, `${expires}.${signature(raw, expires)}`);
 }
 
 export function loginDestination(value: unknown) {
