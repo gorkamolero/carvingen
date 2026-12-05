@@ -25,6 +25,7 @@ function createTubeAlongCurve(
   radialSegs: number,
   tubularSegs: number,
   flatness = 0.72,
+  capStart = true,
 ): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
   const frames = curve.computeFrenetFrames(tubularSegs, false);
@@ -37,7 +38,10 @@ function createTubeAlongCurve(
   const planeNormal = new THREE.Vector3()
     .subVectors(pMid, p0)
     .cross(new THREE.Vector3().subVectors(pEnd, p0));
-  if (planeNormal.lengthSq() < 1e-6) planeNormal.set(0, 0, 1);
+  if (planeNormal.lengthSq() < 1e-6) {
+    // For straight segmented limbs, flatten strictly orthogonal to the tube tangent so end rings stay planar!
+    planeNormal.copy(frames.binormals[0]!);
+  }
   planeNormal.normalize();
 
   const positions: number[] = [];
@@ -82,12 +86,14 @@ function createTubeAlongCurve(
     }
   }
 
-  // Cap start and end cleanly
-  const startCenterIdx = positions.length / 3;
-  const startPt = curve.getPointAt(0);
-  positions.push(startPt.x, startPt.y, startPt.z);
-  for (let j = 0; j < radialSegs; j++) {
-    indices.push(startCenterIdx, (j + 1) % radialSegs, j);
+  // Cap start (optional — omitted on outer miter segments so the disassembly cut plane leaves zero orphan cap) and end cleanly
+  if (capStart) {
+    const startCenterIdx = positions.length / 3;
+    const startPt = curve.getPointAt(0);
+    positions.push(startPt.x, startPt.y, startPt.z);
+    for (let j = 0; j < radialSegs; j++) {
+      indices.push(startCenterIdx, (j + 1) % radialSegs, j);
+    }
   }
 
   const endCenterIdx = positions.length / 3;
@@ -513,12 +519,12 @@ export function buildBearTotemBenchmark(): {
 /**
  * Builds the procedural **Chris Foltz "Spiders Lunchbox"** proof-of-concept sculpture
  * modeled directly after Hank's Kentucky class chalkboard (IMG_3605) & finished walk-around (IMG_1848):
- * - Sculpted live-edge base slab
- * - Eaten Giant Apple Core (flared crown, deeply hollowed bite waist, bulbous base, emerging worm & snail)
- * - Black Widow spider body clinging behind the core (hourglass abdomen + cephalothorax + eye cluster)
- * - 8 towering sleek spider legs with sharp "Bend Point" knees + arching Apple Stem + chewed Leaf,
- *   all detached onto flat joinery planes designed for **2.25" gang-sliced parallel flitches**
- *   with **lengthwise wood grain lock**!
+ * - **TWO SEPARATE UNCONNECTED CORES** carved from the 9–10" center slab of the log (with clean open air between them!):
+ *     1. Giant Eaten Apple Core (flared crown, deeply hollowed bite waist, bulbous base, worm & snail)
+ *     2. Black Widow Body (bulbous hourglass abdomen + cephalothorax + eye cluster)
+ * - **8 Towering Spider Legs SPLIT AT EVERY "BEND POINT" KNEE** into **16 straight/gently sweeping segments**
+ *   (`#1A Upper Femur` + `#1B Lower Tibia` ... `#8A` + `#8B`) + **Arching Apple Stem** + **Chewed Leaf** (18 pieces total),
+ *   so every thin leg segment nests **dead-parallel with vertical wood grain ↑** inside **2.0" gang-sliced parallel flitches**!
  */
 export function buildSpidersLunchboxProofBenchmark(): {
   mesh: NormalizedMesh;
@@ -528,269 +534,270 @@ export function buildSpidersLunchboxProofBenchmark(): {
   const root = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial();
 
-  // 1) Live-edge sculpted base (compact ~9.4" width × ~16.5" depth so core rises tall inside a 48"×24"→22" log!)
-  const baseSlab = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.8, 3.6, 20), mat);
-  baseSlab.scale.set(1.0, 1.0, 1.72);
-  baseSlab.position.set(0, 1.8, -0.4);
-  root.add(baseSlab);
-
-  // 2) Giant Eaten Apple Core (front half of core slab, z = +3.2, y = 3.4..34.0)
+  // 1) CORE PIECE A — Giant Eaten Apple Core (front of center slab, z ∈ [+0.6, +9.6], y = 0..32.0)
+  //    Completely separate from the Black Widow body (open air gap between them, mounted separately on live-edge base!).
   const appleProfile = [
     new THREE.Vector2(0.01, 0),
-    new THREE.Vector2(3.6, 0.3),
-    new THREE.Vector2(4.7, 3.4),
-    new THREE.Vector2(4.4, 7.2),
-    new THREE.Vector2(2.4, 11.4),
-    new THREE.Vector2(1.75, 15.8), // deep hollowed bite waist -> huge Step 3 Set Depth pocket!
-    new THREE.Vector2(2.35, 20.4),
-    new THREE.Vector2(4.5, 24.4),
-    new THREE.Vector2(4.75, 28.0),
-    new THREE.Vector2(3.4, 30.4),
-    new THREE.Vector2(0.01, 30.6),
+    new THREE.Vector2(3.5, 0.4),
+    new THREE.Vector2(4.6, 3.6),
+    new THREE.Vector2(4.3, 7.6),
+    new THREE.Vector2(2.3, 12.0),
+    new THREE.Vector2(1.7, 16.4), // deep hollowed bite waist -> huge Step 3 Set Depth pocket!
+    new THREE.Vector2(2.3, 21.2),
+    new THREE.Vector2(4.4, 25.2),
+    new THREE.Vector2(4.65, 28.8),
+    new THREE.Vector2(3.3, 31.4),
+    new THREE.Vector2(0.01, 31.8),
   ];
   const appleCore = new THREE.Mesh(new THREE.LatheGeometry(appleProfile, 24), mat);
-  appleCore.scale.set(0.95, 1.0, 1.0);
-  appleCore.position.set(0, 3.4, 3.2);
+  appleCore.scale.set(0.94, 1.0, 0.96);
+  appleCore.position.set(0, 0.0, 5.1);
   root.add(appleCore);
 
-  // Emerging worm curling out of the apple bite channel
+  // Emerging worm curling out of the front apple bite channel
   const wormGeom = createTubeAlongCurve(
     [
-      [0.4, 17.0, 4.2],
-      [1.2, 17.8, 6.4],
-      [1.7, 20.6, 7.4],
-      [1.0, 23.0, 6.8],
+      [0.4, 15.2, 6.2],
+      [1.1, 16.0, 8.2],
+      [1.5, 18.8, 9.0],
+      [0.9, 21.2, 8.5],
     ],
-    0.68,
-    0.4,
+    0.64,
+    0.38,
     10,
     14,
     0.88,
   );
   root.add(new THREE.Mesh(wormGeom, mat));
 
-  // Small snail shell perched at the apple base
-  const snail = new THREE.Mesh(new THREE.SphereGeometry(1.25, 12, 10), mat);
-  snail.position.set(2.9, 5.0, 6.1);
+  // Small snail perched at the front apple base
+  const snail = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 10), mat);
+  snail.position.set(2.8, 1.8, 7.8);
   root.add(snail);
 
-  // 3) Black Widow Body (rear half of core slab, clinging behind the apple core)
-  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(4.0, 18, 14), mat);
-  abdomen.scale.set(0.96, 1.18, 1.08);
-  abdomen.position.set(0, 13.0, -4.4);
+  // 2) CORE PIECE B — Black Widow Body (rear of center slab, z ∈ [-10.8, -1.5], y = 3.0..21.0)
+  //    Clean ~2.1" open air gap separates the Black Widow from the Apple Core!
+  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(3.85, 18, 14), mat);
+  abdomen.scale.set(0.96, 1.2, 1.08);
+  abdomen.position.set(0, 10.6, -6.4);
   root.add(abdomen);
 
-  // Raised hourglass boss on the back of the widow's abdomen (Step 3 proud feature)
-  const hourglassTop = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.0, 6), mat);
+  // Raised hourglass boss on the back of the widow's abdomen (Step 3 proud boss)
+  const hourglassTop = new THREE.Mesh(new THREE.ConeGeometry(1.18, 1.9, 6), mat);
   hourglassTop.rotation.x = Math.PI;
-  hourglassTop.position.set(0, 14.2, -8.5);
+  hourglassTop.position.set(0, 11.8, -10.3);
   root.add(hourglassTop);
-  const hourglassBot = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.0, 6), mat);
-  hourglassBot.position.set(0, 11.8, -8.5);
+  const hourglassBot = new THREE.Mesh(new THREE.ConeGeometry(1.18, 1.9, 6), mat);
+  hourglassBot.position.set(0, 9.4, -10.3);
   root.add(hourglassBot);
 
-  // Cephalothorax + eye cluster leaning toward the apple core
-  const cephalo = new THREE.Mesh(new THREE.SphereGeometry(2.5, 14, 12), mat);
-  cephalo.scale.set(0.95, 0.95, 1.18);
-  cephalo.position.set(0, 19.2, -1.0);
+  // Cephalothorax + eye cluster facing forward across the open gap toward the apple core
+  const cephalo = new THREE.Mesh(new THREE.SphereGeometry(2.35, 14, 12), mat);
+  cephalo.scale.set(0.95, 0.94, 1.15);
+  cephalo.position.set(0, 17.2, -3.6);
   root.add(cephalo);
 
   for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 8), mat);
-    eye.position.set(s * 1.05, 20.0, 1.1);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 8), mat);
+    eye.position.set(s * 0.98, 17.9, -1.6);
     root.add(eye);
   }
 
-  // 4) 8 Towering Jointed Spider Legs (with crisp Chris Foltz "Bend Point" knees!)
-  //    + Arching Apple Stem + Worm-Chewed Leaf — all sized for 2.25" gang-sliced flitches!
-  const legBlueprints: TentacleBlueprint[] = [
-    // #1: Front-Right Towering Leg (arches high above apple crown, bends down toward front)
+  // 3) 8 Towering Jointed Spider Legs — EACH SPLIT AT ITS "BEND POINT" KNEE INTO 2 STRAIGHT GRAIN-LOCKED SEGMENTS!
+  //    Peeling the outer Lower Tibia (#kB) at the Bend Point FIRST, then the Upper Femur (#kA) at the body root SECOND,
+  //    creates clean flat miter glue/screw faces on BOTH sides of every knee joint + lengthwise grain strength!
+  type SegmentedLegSpec = {
+    legNumber: number;
+    sideLabel: string;
+    bodyStart: [number, number, number];
+    rootCut: [number, number, number];
+    bendPoint: [number, number, number];
+    footTip: [number, number, number];
+  };
+
+  const legSpecs: SegmentedLegSpec[] = [
+    // Front pair (towering above apple crown)
     {
-      index: 1,
-      label: "Leg #1 (Front Right · Bend Point)",
-      root: [4.6, 22.0, 0.0],
-      outDir: [0.88, 0.44, 0.18],
-      points: [
-        [2.2, 20.0, -0.8],
-        [5.0, 22.6, 0.1],
-        [8.2, 36.2, 1.4],
-        [9.6, 45.2, 2.4], // Bend Point knee
-        [10.8, 36.0, 4.8],
-        [11.4, 25.5, 6.2],
-      ],
-      baseRadius: 0.85,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 1,
+      sideLabel: "Front Right",
+      bodyStart: [2.0, 18.0, -3.2],
+      rootCut: [4.6, 20.6, -2.0],
+      bendPoint: [9.4, 43.2, 1.2],
+      footTip: [11.6, 21.5, 6.4],
     },
-    // #2: Front-Left Towering Leg
     {
-      index: 2,
-      label: "Leg #2 (Front Left · Bend Point)",
-      root: [-4.6, 22.0, 0.0],
-      outDir: [-0.88, 0.44, 0.18],
-      points: [
-        [-2.2, 20.0, -0.8],
-        [-5.0, 22.6, 0.1],
-        [-8.2, 36.2, 1.4],
-        [-9.6, 45.2, 2.4], // Bend Point knee
-        [-10.8, 36.0, 4.8],
-        [-11.4, 25.5, 6.2],
-      ],
-      baseRadius: 0.85,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 2,
+      sideLabel: "Front Left",
+      bodyStart: [-2.0, 18.0, -3.2],
+      rootCut: [-4.6, 20.6, -2.0],
+      bendPoint: [-9.4, 43.2, 1.2],
+      footTip: [-11.6, 21.5, 6.4],
     },
-    // #3: Mid-Front Right Arch Leg
+    // Mid-Front pair
     {
-      index: 3,
-      label: "Leg #3 (Mid-Front Right · Bend Point)",
-      root: [4.8, 20.0, -2.0],
-      outDir: [0.95, 0.3, -0.05],
-      points: [
-        [2.3, 19.0, -1.8],
-        [5.2, 20.4, -2.1],
-        [11.4, 32.8, -1.6],
-        [13.8, 40.0, -1.0], // Bend Point knee
-        [15.4, 26.0, 1.2],
-        [16.2, 11.4, 3.0],
-      ],
-      baseRadius: 0.86,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 3,
+      sideLabel: "Mid-Front Right",
+      bodyStart: [2.2, 16.8, -4.4],
+      rootCut: [4.8, 18.4, -4.2],
+      bendPoint: [13.6, 38.2, -2.0],
+      footTip: [16.4, 8.8, 2.4],
     },
-    // #4: Mid-Front Left Arch Leg
     {
-      index: 4,
-      label: "Leg #4 (Mid-Front Left · Bend Point)",
-      root: [-4.8, 20.0, -2.0],
-      outDir: [-0.95, 0.3, -0.05],
-      points: [
-        [-2.3, 19.0, -1.8],
-        [-5.2, 20.4, -2.1],
-        [-11.4, 32.8, -1.6],
-        [-13.8, 40.0, -1.0], // Bend Point knee
-        [-15.4, 26.0, 1.2],
-        [-16.2, 11.4, 3.0],
-      ],
-      baseRadius: 0.86,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 4,
+      sideLabel: "Mid-Front Left",
+      bodyStart: [-2.2, 16.8, -4.4],
+      rootCut: [-4.8, 18.4, -4.2],
+      bendPoint: [-13.6, 38.2, -2.0],
+      footTip: [-16.4, 8.8, 2.4],
     },
-    // #5: Mid-Back Right Sweep Leg
+    // Mid-Back pair
     {
-      index: 5,
-      label: "Leg #5 (Mid-Back Right · Bend Point)",
-      root: [4.9, 17.4, -4.0],
-      outDir: [0.94, 0.22, -0.24],
-      points: [
-        [2.4, 17.0, -3.2],
-        [5.3, 17.8, -4.2],
-        [12.2, 27.2, -5.0],
-        [14.8, 32.8, -5.6], // Bend Point knee
-        [16.0, 18.8, -3.8],
-        [16.4, 5.2, -2.4],
-      ],
-      baseRadius: 0.85,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 5,
+      sideLabel: "Mid-Back Right",
+      bodyStart: [2.3, 14.8, -5.8],
+      rootCut: [4.9, 15.8, -6.2],
+      bendPoint: [14.8, 31.4, -6.6],
+      footTip: [16.8, 3.6, -3.6],
     },
-    // #6: Mid-Back Left Sweep Leg
     {
-      index: 6,
-      label: "Leg #6 (Mid-Back Left · Bend Point)",
-      root: [-4.9, 17.4, -4.0],
-      outDir: [-0.94, 0.22, -0.24],
-      points: [
-        [-2.4, 17.0, -3.2],
-        [-5.3, 17.8, -4.2],
-        [-12.2, 27.2, -5.0],
-        [-14.8, 32.8, -5.6], // Bend Point knee
-        [-16.0, 18.8, -3.8],
-        [-16.4, 5.2, -2.4],
-      ],
-      baseRadius: 0.85,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 6,
+      sideLabel: "Mid-Back Left",
+      bodyStart: [-2.3, 14.8, -5.8],
+      rootCut: [-4.9, 15.8, -6.2],
+      bendPoint: [-14.8, 31.4, -6.6],
+      footTip: [-16.8, 3.6, -3.6],
     },
-    // #7: Rear Right Brace Leg
+    // Rear pair
     {
-      index: 7,
-      label: "Leg #7 (Rear Right · Bend Point)",
-      root: [4.7, 15.0, -6.4],
-      outDir: [0.86, 0.14, -0.49],
-      points: [
-        [2.4, 14.8, -5.0],
-        [5.1, 15.2, -6.7],
-        [10.6, 22.0, -8.8],
-        [12.6, 25.6, -9.6], // Bend Point knee
-        [13.4, 14.0, -8.8],
-        [13.8, 3.2, -7.8],
-      ],
-      baseRadius: 0.84,
-      tipRadius: 0.32,
-      flatness: 0.62,
+      legNumber: 7,
+      sideLabel: "Rear Right",
+      bodyStart: [2.3, 12.6, -7.2],
+      rootCut: [4.8, 13.0, -8.4],
+      bendPoint: [12.6, 24.4, -10.8],
+      footTip: [14.2, 1.8, -8.8],
     },
-    // #8: Rear Left Brace Leg
     {
-      index: 8,
-      label: "Leg #8 (Rear Left · Bend Point)",
-      root: [-4.7, 15.0, -6.4],
-      outDir: [-0.86, 0.14, -0.49],
-      points: [
-        [-2.4, 14.8, -5.0],
-        [-5.1, 15.2, -6.7],
-        [-10.6, 22.0, -8.8],
-        [-12.6, 25.6, -9.6], // Bend Point knee
-        [-13.4, 14.0, -8.8],
-        [-13.8, 3.2, -7.8],
-      ],
-      baseRadius: 0.84,
-      tipRadius: 0.32,
-      flatness: 0.62,
-    },
-    // #9: Arching Apple Stem (CF signature tip — clean above apple crown top at y=34.0!)
-    {
-      index: 9,
-      label: "Apple Stem (Arched · CF Tip)",
-      root: [0, 35.0, 3.4],
-      outDir: [0.0, 0.98, 0.18],
-      points: [
-        [0, 32.8, 3.2],
-        [0, 35.4, 3.5],
-        [0.1, 41.2, 4.4],
-        [0.2, 46.8, 5.4],
-        [0.2, 49.0, 5.9],
-      ],
-      baseRadius: 0.72,
-      tipRadius: 0.82,
-      flatness: 0.65,
-    },
-    // #10: Worm-Chewed Apple Leaf (sweeps cleanly off the front-upper crown rim)
-    {
-      index: 10,
-      label: "Apple Leaf (Chewed)",
-      root: [0.0, 34.8, 7.6],
-      outDir: [0.0, 0.32, 0.95],
-      points: [
-        [0.0, 33.4, 5.2],
-        [0.0, 35.0, 8.0],
-        [0.1, 36.8, 11.4],
-        [0.1, 37.2, 14.6],
-        [0.1, 35.8, 17.0],
-      ],
-      baseRadius: 0.82,
-      tipRadius: 0.32,
-      flatness: 0.52,
+      legNumber: 8,
+      sideLabel: "Rear Left",
+      bodyStart: [-2.3, 12.6, -7.2],
+      rootCut: [-4.8, 13.0, -8.4],
+      bendPoint: [-12.6, 24.4, -10.8],
+      footTip: [-14.2, 1.8, -8.8],
     },
   ];
 
-  for (const bp of legBlueprints) {
-    const geom = createTubeAlongCurve(bp.points, bp.baseRadius, bp.tipRadius, 12, 20, bp.flatness);
-    root.add(new THREE.Mesh(geom, mat));
+  type CutPlanBlueprint = {
+    id: string;
+    index: number;
+    label: string;
+    origin: [number, number, number];
+    normal: [number, number, number];
+    radius: number;
+  };
+
+  const lerp3 = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+  const dir3 = (a: [number, number, number], b: [number, number, number]): [number, number, number] => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return [dx / l, dy / l, dz / l];
+  };
+
+  const cutBlueprints: CutPlanBlueprint[] = [];
+  let pieceCounter = 1;
+
+  for (const leg of legSpecs) {
+    // Build each leg as TWO real miter-joined grain-aligned segments meeting at the "Bend Point" knee:
+    //   1) Upper Femur (bodyStart -> rootCut -> bendPoint)
+    //   2) Lower Tibia (kneeStart -> kneeCut -> footTip)
+    // A tiny 0.02" microscopic seam at the knee keeps the two segments topologically independent so
+    // the Bend-Point cut slices ONLY the Lower Tibia and the root cut slices ONLY the Upper Femur!
+    const rootCutPt = lerp3(leg.bodyStart, leg.bendPoint, 0.15);
+    const upperPoints: [number, number, number][] = [
+      leg.bodyStart,
+      rootCutPt,
+      lerp3(rootCutPt, leg.bendPoint, 0.5),
+      leg.bendPoint,
+    ];
+    const upperGeom = createTubeAlongCurve(upperPoints, 0.72, 0.52, 10, 16, 0.65);
+    root.add(new THREE.Mesh(upperGeom, mat));
+
+    // Start the Lower Tibia right at the Bend Point miter (capStart=false so the cut plane leaves ZERO orphan stub in Core!).
+    const kneeStart = lerp3(leg.bendPoint, leg.footTip, 0.012);
+    const kneeCutOrigin = kneeStart;
+    const lowerPoints: [number, number, number][] = [
+      kneeStart,
+      lerp3(kneeStart, leg.footTip, 1 / 3),
+      lerp3(kneeStart, leg.footTip, 2 / 3),
+      leg.footTip,
+    ];
+    const lowerGeom = createTubeAlongCurve(lowerPoints, 0.52, 0.26, 10, 16, 0.65, false);
+    root.add(new THREE.Mesh(lowerGeom, mat));
+
+    // Cut 1 (inner): Slice at the spider body root FIRST -> cleanly peels Upper Femur (#kA) right off the body!
+    const rootCutNormal = dir3(leg.bodyStart, leg.bendPoint);
+    cutBlueprints.push({
+      id: `spider-leg-${leg.legNumber}-upper`,
+      index: pieceCounter++,
+      label: `Leg #${leg.legNumber}A (${leg.sideLabel} Upper · Bend Pt)`,
+      origin: rootCutPt,
+      normal: rootCutNormal,
+      radius: 0.024,
+    });
+
+    // Cut 2 (outer): Slice right at the Bend Point miter SECOND (Upper Femur is already detached!)
+    // -> cleanly peels the entire straight Lower Tibia (#kB) leaving ZERO orphan stub in the core!
+    const kneeCutNormal = dir3(leg.bendPoint, leg.footTip);
+    cutBlueprints.push({
+      id: `spider-leg-${leg.legNumber}-lower`,
+      index: pieceCounter++,
+      label: `Leg #${leg.legNumber}B (${leg.sideLabel} Lower · Bend Pt)`,
+      origin: kneeCutOrigin,
+      normal: kneeCutNormal,
+      radius: 0.024,
+    });
   }
 
+  // 4) Arching Apple Stem (CF signature tip) & Worm-Chewed Apple Leaf — also cut from 2.0" flitches!
+  const stemPoints: [number, number, number][] = [
+    [0, 30.8, 5.1],
+    [0, 33.4, 5.3],
+    [0.1, 39.0, 6.2],
+    [0.2, 44.5, 7.2],
+    [0.2, 46.8, 7.8],
+  ];
+  root.add(new THREE.Mesh(createTubeAlongCurve(stemPoints, 0.65, 0.76, 10, 18, 0.65), mat));
+  cutBlueprints.push({
+    id: "spider-apple-stem",
+    index: pieceCounter++,
+    label: "Apple Stem (Arched · CF Tip)",
+    origin: [0, 33.0, 5.3],
+    normal: [0, 0.98, 0.18],
+    radius: 0.034,
+  });
+
+  const leafPoints: [number, number, number][] = [
+    [0.0, 31.2, 7.0],
+    [0.0, 32.8, 9.6],
+    [0.1, 34.4, 12.8],
+    [0.1, 34.8, 15.8],
+    [0.1, 33.6, 18.0],
+  ];
+  root.add(new THREE.Mesh(createTubeAlongCurve(leafPoints, 0.72, 0.3, 10, 18, 0.55), mat));
+  cutBlueprints.push({
+    id: "spider-apple-leaf",
+    index: pieceCounter++,
+    label: "Apple Leaf (Chewed)",
+    origin: [0.0, 32.6, 9.3],
+    normal: [0, 0.32, 0.95],
+    radius: 0.034,
+  });
+
   const rawPositions = extractTrianglesFromObject3D(root);
-  const mesh = normalizeTriangleSoup(rawPositions, "Spiders Lunchbox · Black Widow & Apple (Foltz)");
+  const mesh = normalizeTriangleSoup(rawPositions, "Spiders Lunchbox · 2 Cores + 16 Segmented Legs");
 
   let rawMinX = Infinity, rawMaxX = -Infinity, rawMinY = Infinity, rawMaxY = -Infinity, rawMinZ = Infinity, rawMaxZ = -Infinity;
   for (let i = 0; i < rawPositions.length; i += 3) {
@@ -806,21 +813,21 @@ export function buildSpidersLunchboxProofBenchmark(): {
   const cz = (rawMinZ + rawMaxZ) / 2;
   const invH = 1 / Math.max(rawMaxY - rawMinY, 1e-5);
 
-  const cutPlanes: CutPlaneSpec[] = legBlueprints.map((bp) => {
-    const nl = Math.hypot(bp.outDir[0], bp.outDir[1], bp.outDir[2]) || 1;
-    const normal: Vec3 = [bp.outDir[0] / nl, bp.outDir[1] / nl, bp.outDir[2] / nl];
+  const cutPlanes: CutPlaneSpec[] = cutBlueprints.map((bp) => {
+    const nl = Math.hypot(bp.normal[0], bp.normal[1], bp.normal[2]) || 1;
+    const normal: Vec3 = [bp.normal[0] / nl, bp.normal[1] / nl, bp.normal[2] / nl];
     const origin: Vec3 = [
-      (bp.root[0] - cx) * invH,
-      (bp.root[1] - rawMinY) * invH,
-      (bp.root[2] - cz) * invH,
+      (bp.origin[0] - cx) * invH,
+      (bp.origin[1] - rawMinY) * invH,
+      (bp.origin[2] - cz) * invH,
     ];
     return {
-      id: `spider-piece-${bp.index}`,
+      id: bp.id,
       index: bp.index,
       label: bp.label,
       origin,
       normal,
-      radius: 0.036,
+      radius: bp.radius,
       enabled: true,
     };
   });

@@ -22,7 +22,7 @@ function initialData(preset: StandalonePreset, stage: number | null): BlockoutNo
       firstCutPair: "width",
       coreSlabCutMode: "two-sided",
       offcutResawMode: "gang-flitches",
-      flitchThicknessIn: 2.25,
+      flitchThicknessIn: 2.0,
       grainAlignedNesting: true,
       scaleStrategy: "fill-log",
       cutPlanes: benchmark.cutPlanes,

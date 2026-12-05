@@ -477,11 +477,11 @@ export function nestPiecesOntoSlabs(
   );
 
   // Orientations to try:
-  // - When `grainAligned` is enabled (Chris Foltz spider-leg / stem workflow), restrict pieces to lengthwise
-  //   grain alignment (0° / 180° ± 15°) so thin jointed limbs NEVER snap across short cross-grain!
+  // - When `grainAligned` is enabled (Chris Foltz spider-leg / stem workflow), restrict pieces strictly to
+  //   lengthwise grain alignment (0° / 180° ± 8°) so thin segmented limbs NEVER snap across short cross-grain!
   // - Otherwise try every 30° around 360° so curled tentacles tuck tightly into curved bark.
   const angles = grainAligned
-    ? [0, 180, 15, 345, 165, 195]
+    ? [0, 180, 8, 352, 172, 188]
     : [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
   const mirrorModes = allowMirror ? [false, true] : [false];
 
@@ -573,8 +573,8 @@ export function nestPiecesOntoSlabs(
             continue;
           }
 
-          const stepU = 1.0;
-          const stepV = 1.25;
+          const stepU = grainAligned ? 0.75 : 1.0;
+          const stepV = grainAligned ? 1.0 : 1.25;
           const vMin = Math.max(0.25 - minRv, 0.25);
           const vMax = slab.heightIn - 0.25 - maxRv;
           const uMin = -grid.halfWMax + 0.25 - minRu;

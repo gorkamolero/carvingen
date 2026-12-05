@@ -634,8 +634,9 @@ export function disassembleMeshByCutPlanes(
 
     // Safety guard: if a mesh wasn't severed completely (e.g. cut plane didn't close the neck),
     // prevent BFS from eating >45% of the entire remaining sculpture; fall back to local half-space and warn.
-    const nextCore: Vec3[][] = [...clippedNeg];
+    const nextCore: Vec3[][] = [];
     const pieceTris: Vec3[][] = [...clippedPos];
+    const unclippedCore: Vec3[][] = [];
     if (queue.length > unclipped.length * 0.45) {
       cutWarnings.push(
         `Cut #${cp.index} (${cp.label}) did not fully sever a closed neck; fell back to local half-space split.`,
@@ -657,14 +658,45 @@ export function disassembleMeshByCutPlanes(
         if (along > 0 && perpSq <= captureRadiusSq * 10) {
           pieceTris.push(tri);
         } else {
-          nextCore.push(tri);
+          unclippedCore.push(tri);
         }
       }
     } else {
       for (let ti = 0; ti < unclipped.length; ti++) {
         if (unclippedInPiece[ti]) pieceTris.push(unclipped[ti]!);
-        else nextCore.push(unclipped[ti]!);
+        else unclippedCore.push(unclipped[ti]!);
       }
+    }
+
+    // Check whether `clippedNeg` actually connects to remaining core geometry:
+    // if this cut detached an independent outer segment (e.g. Bend-Point lower leg) with ZERO core wood
+    // behind the cut plane, fold any microscopic -side sliver cleanly into the piece rather than leaving
+    // a floating orphan speck in `coreMesh`!
+    let clippedNegConnectedToCore = false;
+    if (clippedNeg.length > 0 && unclippedCore.length > 0) {
+      const coreVertSet = new Set<string>();
+      for (const tri of unclippedCore) {
+        coreVertSet.add(snapKey(tri[0]!));
+        coreVertSet.add(snapKey(tri[1]!));
+        coreVertSet.add(snapKey(tri[2]!));
+      }
+      for (const tri of clippedNeg) {
+        if (
+          coreVertSet.has(snapKey(tri[0]!)) ||
+          coreVertSet.has(snapKey(tri[1]!)) ||
+          coreVertSet.has(snapKey(tri[2]!))
+        ) {
+          clippedNegConnectedToCore = true;
+          break;
+        }
+      }
+    }
+
+    for (const tri of unclippedCore) nextCore.push(tri);
+    if (clippedNegConnectedToCore) {
+      for (const tri of clippedNeg) nextCore.push(tri);
+    } else {
+      for (const tri of clippedNeg) pieceTris.push(tri);
     }
 
     remainingCoreTris = nextCore;
@@ -688,7 +720,7 @@ export function disassembleMeshByCutPlanes(
       origin[2] + pu[2] * u + pv[2] * v,
     ]);
 
-    // Cap both core (normal outward) and detached piece (normal inward) with flat glue/screw mating polygon.
+    // Cap both core (normal outward, only when core wood remains behind cut) and detached piece (normal inward).
     let cx = origin[0], cy = origin[1], cz = origin[2];
     if (outlineWorldIn.length >= 3) {
       cx = outlineWorldIn.reduce((acc, p) => acc + p[0], 0) / outlineWorldIn.length;
@@ -698,7 +730,9 @@ export function disassembleMeshByCutPlanes(
       for (let k = 0; k < outlineWorldIn.length; k++) {
         const a = outlineWorldIn[k]!;
         const b = outlineWorldIn[(k + 1) % outlineWorldIn.length]!;
-        remainingCoreTris.push([capCenter, a, b]);
+        if (clippedNegConnectedToCore) {
+          remainingCoreTris.push([capCenter, a, b]);
+        }
         pieceTris.push([capCenter, b, a]);
       }
     }

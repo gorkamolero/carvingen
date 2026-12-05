@@ -609,14 +609,14 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
     expect(onMainOffcuts).toBeGreaterThanOrEqual(3);
   });
 
-  it("Chris Foltz Spiders Lunchbox: gang-slices 2.25\" parallel flitches, locks limbs to wood grain, and fits 10/10 pieces", () => {
+  it("Chris Foltz Spiders Lunchbox: 2 separate cores in a ~9-10\" center slab + 18 grain-locked Bend-Point segments in 2\" gang flitches", () => {
     const spider = getBenchmarkPreset("spiders-lunchbox-proof");
     const solved = solveMaxDisassemblyScale(spider.mesh, spider.cutPlanes, {
       primaryLog: spider.recommendedLog,
       firstCutPair: "width",
       coreSlabCutMode: "two-sided",
       offcutResawMode: "gang-flitches",
-      flitchThicknessIn: 2.25,
+      flitchThicknessIn: 2.0,
       grainAligned: true,
       kerfIn: 0.375,
       safetyMarginIn: 0.25,
@@ -628,20 +628,40 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
 
     expect(solved.allPiecesFit).toBe(true);
     expect(solved.disassembly.failedCutIds).toEqual([]);
-    expect(solved.fittingPieceCount).toBe(10);
-    expect(solved.totalPieceCount).toBe(10);
+    expect(solved.fittingPieceCount).toBe(18);
+    expect(solved.totalPieceCount).toBe(18);
+    // Center core slab matches Chris Foltz's 9-10" chalkboard spec & fits 18/18 inside the 1 log's 2" flitches!
+    expect(solved.coreAnalysis.firstCut.slabThicknessIn).toBeLessThan(11.5);
+    expect(solved.slabs.some((s) => s.category === "Shop Spare Slab")).toBe(false);
 
-    // Must produce gang-sliced parallel flitches off the main log (Slab A1, B1, etc.)
+    // Apple Core and Black Widow Body MUST be 2 separate unconnected cores (at least 1 empty open-air Z column between them!)
+    const grid = buildDepthReliefGrid(
+      solved.disassembly.coreMesh,
+      "width",
+      solved.coreAnalysis.firstCut.positiveOffsetIn,
+      4,
+    );
+    let emptyZCols = 0;
+    for (let c = 0; c < grid.cols; c++) {
+      let anyOcc = false;
+      for (let r = 0; r < grid.rows; r++) {
+        if (grid.occupied[r * grid.cols + c]) anyOcc = true;
+      }
+      if (!anyOcc) emptyZCols++;
+    }
+    expect(emptyZCols).toBeGreaterThanOrEqual(1);
+
+    // Must produce 2.0" gang-sliced parallel flitches off both sides of the main log
     const gangFlitches = solved.slabs.filter((s) => s.category === "Gang-Sliced Flitch");
-    expect(gangFlitches.length).toBeGreaterThanOrEqual(2);
+    expect(gangFlitches.length).toBeGreaterThanOrEqual(4);
     for (const flitch of gangFlitches) {
-      expect(flitch.flatBackThicknessIn).toBeCloseTo(2.25, 2);
+      expect(flitch.flatBackThicknessIn).toBeCloseTo(2.0, 2);
       expect(typeof flitch.flitchMinOffsetIn).toBe("number");
       expect(typeof flitch.flitchMaxOffsetIn).toBe("number");
     }
 
-    // Every piece must obey vertical wood grain alignment (0° or 180° ± 15°, never cross-grain 90°/270°!)
-    const allowedGrainAngles = new Set([0, 15, 165, 180, 195, 345]);
+    // Every single Bend-Point leg segment must obey strict vertical wood grain alignment (0° or 180° ± 8°!)
+    const allowedGrainAngles = new Set([0, 8, 172, 180, 188, 352]);
     for (const pl of solved.placements) {
       expect(allowedGrainAngles.has(pl.rotationDeg)).toBe(true);
     }

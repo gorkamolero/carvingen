@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 
 import { ACCESS_COOKIE, SESSION_SECONDS, loginDestination, startSession } from "@/lib/server/access";
 
-export async function POST(request: Request) {
-  const form = await request.formData().catch(() => null);
-  const destination = loginDestination(form?.get("next"));
-  const session = startSession(form?.get("passcode"));
-  const headers = { "Cache-Control": "no-store" };
+function buildLoginResponse(request: Request, passcode: unknown, nextRaw: unknown) {
+  const destination = loginDestination(nextRaw);
+  const session = startSession(passcode);
+  const headers = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+  };
 
   if (!session) {
     const retry = new URL("/login", request.url);
@@ -24,4 +26,17 @@ export async function POST(request: Request) {
     maxAge: SESSION_SECONDS,
   });
   return response;
+}
+
+export async function POST(request: Request) {
+  const form = await request.formData().catch(() => null);
+  return buildLoginResponse(request, form?.get("passcode"), form?.get("next"));
+}
+
+/** 1-tap team sign-in link (e.g. `/api/login?code=<passcode>&next=/blockout/spiders-lunchbox`). */
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code") ?? url.searchParams.get("passcode");
+  const next = url.searchParams.get("next");
+  return buildLoginResponse(request, code, next);
 }

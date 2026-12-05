@@ -555,7 +555,7 @@ export function useBlockoutStudio({
       firstCutPair: "width",
       coreSlabCutMode: "two-sided",
       offcutResawMode: "gang-flitches",
-      flitchThicknessIn: 2.25,
+      flitchThicknessIn: 2.0,
       grainAlignedNesting: true,
       scaleStrategy: "fill-log",
       lockedTargetHeightIn: null,
