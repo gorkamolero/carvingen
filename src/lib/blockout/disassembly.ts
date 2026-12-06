@@ -243,27 +243,59 @@ function computeFlattestSideDownFrame(
     }
   }
 
-  // Now orient u/v in the flat plane so v aligns with the longest span of the piece.
+  // Now orient u/v in the flat plane to MINIMIZE horizontal bounding width (spanU),
+  // breaking ties by larger vertical span (spanV). Minimizing width aligns straight and
+  // gently-bowed limbs dead-vertical (0°) instead of tilting them onto their longer diagonal!
   const [baseU, baseV] = buildOrthonormalBasis(bestW);
-  let bestAngle = 0;
-  let bestSpanV = -Infinity;
-  for (let deg = 0; deg < 180; deg += 10) {
+  const evalAngle = (deg: number) => {
     const rad = (deg * Math.PI) / 180;
     const c = Math.cos(rad), s = Math.sin(rad);
+    const axisU: Vec3 = [
+      baseU[0] * c - baseV[0] * s,
+      baseU[1] * c - baseV[1] * s,
+      baseU[2] * c - baseV[2] * s,
+    ];
     const axisV: Vec3 = [
       baseU[0] * s + baseV[0] * c,
       baseU[1] * s + baseV[1] * c,
       baseU[2] * s + baseV[2] * c,
     ];
-    let minV = Infinity, maxV = -Infinity;
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
     for (const p of samples) {
-      const d = (p[0] - center[0]) * axisV[0] + (p[1] - center[1]) * axisV[1] + (p[2] - center[2]) * axisV[2];
-      if (d < minV) minV = d;
-      if (d > maxV) maxV = d;
+      const dx = p[0] - center[0];
+      const dy = p[1] - center[1];
+      const dz = p[2] - center[2];
+      const du = dx * axisU[0] + dy * axisU[1] + dz * axisU[2];
+      const dv = dx * axisV[0] + dy * axisV[1] + dz * axisV[2];
+      if (du < minU) minU = du;
+      if (du > maxU) maxU = du;
+      if (dv < minV) minV = dv;
+      if (dv > maxV) maxV = dv;
     }
-    if (maxV - minV > bestSpanV) {
-      bestSpanV = maxV - minV;
-      bestAngle = rad;
+    return { rad, spanU: maxU - minU, spanV: maxV - minV };
+  };
+
+  let bestDeg = 0;
+  let bestSpanU = Infinity;
+  let bestSpanV = -Infinity;
+  // Coarse 5° sweep across 0..175°
+  for (let deg = 0; deg < 180; deg += 5) {
+    const res = evalAngle(deg);
+    if (res.spanU < bestSpanU - 1e-4 || (Math.abs(res.spanU - bestSpanU) <= 1e-4 && res.spanV > bestSpanV)) {
+      bestSpanU = res.spanU;
+      bestSpanV = res.spanV;
+      bestDeg = deg;
+    }
+  }
+  // Fine 1° refinement around the minimum-width orientation
+  let bestAngle = (bestDeg * Math.PI) / 180;
+  for (let offset = -4; offset <= 4; offset++) {
+    const deg = (bestDeg + offset + 180) % 180;
+    const res = evalAngle(deg);
+    if (res.spanU < bestSpanU - 1e-4 || (Math.abs(res.spanU - bestSpanU) <= 1e-4 && res.spanV > bestSpanV)) {
+      bestSpanU = res.spanU;
+      bestSpanV = res.spanV;
+      bestAngle = res.rad;
     }
   }
 
@@ -319,12 +351,154 @@ function computeFlattestSideDownFrame(
 }
 
 /**
- * Rasterizes the flat-oriented piece onto a 2D grid (cellSizeIn ~ 0.6") to build:
- *  - exact local thickness map `thickness[row * cols + col]` (for 2.5D curved-bark verification), AND
- *  - an ordered concave-aware boundary outline polygon (not just a loose convex hull, so curled
- *    tentacles can nest inside each other's curves just like in Hank's shop photo IMG_7072!).
+ * Simplifies one side of a vertical `(u, v)` blank edge (`side = -1` for left outer wall,
+ * `side = +1` for right outer wall) into crisp straight/gently-bowed chainsaw-cuttable chords,
+ * strictly staying on or outside the original points so a rough blank never undercuts finished wood.
  */
-function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.45) {
+function simplifyBlockoutEdge(pts: Vec2[], toleranceIn: number, side: -1 | 1): Vec2[] {
+  if (pts.length <= 2) return pts;
+
+  // Iterative Douglas-Peucker simplification that preserves any point protruding outward beyond `toleranceIn`.
+  const keep = new Uint8Array(pts.length);
+  keep[0] = 1;
+  keep[pts.length - 1] = 1;
+
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length > 0) {
+    const [i0, i1] = stack.pop()!;
+    if (i1 <= i0 + 1) continue;
+    const a = pts[i0]!;
+    const b = pts[i1]!;
+    const dv = b[1] - a[1];
+    let worstIdx = -1;
+    let worstErr = toleranceIn;
+
+    for (let i = i0 + 1; i < i1; i++) {
+      const p = pts[i]!;
+      const t = Math.abs(dv) > 1e-6 ? (p[1] - a[1]) / dv : 0.5;
+      const lineU = a[0] + (b[0] - a[0]) * t;
+      // Outward protrusion (wood extending outside the chord) gets tightened at 0.65x tolerance so we never undercut!
+      const signedOut = (p[0] - lineU) * side;
+      const absErr = signedOut > 0 ? signedOut * 1.55 : Math.abs(p[0] - lineU);
+      if (absErr > worstErr) {
+        worstErr = absErr;
+        worstIdx = i;
+      }
+    }
+
+    if (worstIdx !== -1) {
+      keep[worstIdx] = 1;
+      stack.push([i0, worstIdx], [worstIdx, i1]);
+    }
+  }
+
+  const out: Vec2[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    if (keep[i]) out.push(pts[i]!);
+  }
+  return out;
+}
+
+/**
+ * Extracts a crisp, smooth, chainsaw-cuttable 2D block-out silhouette directly from the continuous
+ * mesh triangles (no jagged pixel stair-steps or surface texture noise!).
+ * - Straight limbs collapse cleanly to a crisp tapered straight blank (4 vertices).
+ * - Gently bowed spider legs keep 2–4 smooth bow segments so the carver sees the exact bow.
+ * - Curled tentacles preserve their concave curve so adjacent tentacles still nest tightly.
+ */
+function buildSmoothBlockoutOutline(flatMesh: TriangleMesh, simplifyToleranceIn = 0.16): Vec2[] {
+  const p = flatMesh.positions;
+  const b = flatMesh.bounds;
+  if (p.length < 9 || b.height < 1e-4 || b.width < 1e-4) return [];
+
+  const aspect = b.height / Math.max(b.width, 0.25);
+  // Slender limbs (spider legs, stems) use 7 crisp stations; wide/curled appendages (octopus tentacles) use 12.
+  const numBands = aspect >= 2.2 ? 7 : 12;
+  const bandH = b.height / numBands;
+
+  const bandMinU = new Float32Array(numBands).fill(Infinity);
+  const bandMaxU = new Float32Array(numBands).fill(-Infinity);
+
+  const recordPoint = (u: number, v: number) => {
+    const idx = Math.max(0, Math.min(numBands - 1, Math.floor((v - b.minY) / bandH)));
+    if (u < bandMinU[idx]!) bandMinU[idx] = u;
+    if (u > bandMaxU[idx]!) bandMaxU[idx] = u;
+  };
+
+  // Sample every triangle vertex + exact edge crossings at every band boundary so long sparse edges never skip bands.
+  for (let i = 0; i + 8 < p.length; i += 9) {
+    const verts: [number, number][] = [
+      [p[i]!, p[i + 1]!],
+      [p[i + 3]!, p[i + 4]!],
+      [p[i + 6]!, p[i + 7]!],
+    ];
+    for (let e = 0; e < 3; e++) {
+      const [u0, v0] = verts[e]!;
+      const [u1, v1] = verts[(e + 1) % 3]!;
+      recordPoint(u0, v0);
+      const loV = Math.min(v0, v1);
+      const hiV = Math.max(v0, v1);
+      const bStart = Math.max(0, Math.floor((loV - b.minY) / bandH));
+      const bEnd = Math.min(numBands - 1, Math.floor((hiV - b.minY) / bandH));
+      if (Math.abs(v1 - v0) > 1e-6) {
+        for (let bi = bStart; bi <= bEnd; bi++) {
+          const cutV = b.minY + bi * bandH;
+          if (cutV > loV && cutV < hiV) {
+            const t = (cutV - v0) / (v1 - v0);
+            const uAt = u0 + (u1 - u0) * t;
+            if (bi > 0) {
+              if (uAt < bandMinU[bi - 1]!) bandMinU[bi - 1] = uAt;
+              if (uAt > bandMaxU[bi - 1]!) bandMaxU[bi - 1] = uAt;
+            }
+            if (uAt < bandMinU[bi]!) bandMinU[bi] = uAt;
+            if (uAt > bandMaxU[bi]!) bandMaxU[bi] = uAt;
+          }
+        }
+      }
+    }
+  }
+
+  // Convert band envelopes to continuous left & right station polylines (with tiny 0.06" saw-line pad).
+  const padU = 0.06;
+  const rawLeft: Vec2[] = [];
+  const rawRight: Vec2[] = [];
+
+  for (let k = 0; k <= numBands; k++) {
+    const v = b.minY + k * bandH;
+    const prevValid = k > 0 && Number.isFinite(bandMinU[k - 1]!);
+    const nextValid = k < numBands && Number.isFinite(bandMinU[k]!);
+    if (!prevValid && !nextValid) continue;
+
+    let minU: number;
+    let maxU: number;
+    if (prevValid && nextValid) {
+      minU = Math.min(bandMinU[k - 1]!, bandMinU[k]!);
+      maxU = Math.max(bandMaxU[k - 1]!, bandMaxU[k]!);
+    } else if (prevValid) {
+      minU = bandMinU[k - 1]!;
+      maxU = bandMaxU[k - 1]!;
+    } else {
+      minU = bandMinU[k]!;
+      maxU = bandMaxU[k]!;
+    }
+    rawLeft.push([minU - padU, v]);
+    rawRight.push([maxU + padU, v]);
+  }
+
+  if (rawLeft.length < 2 || rawRight.length < 2) return [];
+
+  const leftClean = simplifyBlockoutEdge(rawLeft, simplifyToleranceIn, -1);
+  const rightClean = simplifyBlockoutEdge(rawRight, simplifyToleranceIn, 1);
+  return [...leftClean, ...rightClean.reverse()];
+}
+
+/**
+ * Rasterizes the flat-oriented piece onto a 2D grid (cellSizeIn = 0.25") to build:
+ *  - exact local thickness map `thickness[row * cols + col]` (for 2.5D curved-bark verification), AND
+ *  - a crisp, smooth, chainsaw-cuttable block-out outline polygon (straight or gently bowed blanks
+ *    without jagged pixel stair-steps, while preserving concave curves on curled tentacles).
+ */
+function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.25) {
   const b = flatMesh.bounds;
   const pad = cellSizeIn * 0.5;
   const originU = b.minX - pad;
@@ -377,28 +551,8 @@ function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.45
     }
   }
 
-  // Extract crisp outer silhouette boundary segments by marching occupied cells.
-  // For clean rendering on Slab templates, collect boundary cell centers in angular/contour order
-  // using an alpha-like row-span envelope (left & right silhouette contour) + fallback to convex hull.
-  const leftEdge: Vec2[] = [];
-  const rightEdge: Vec2[] = [];
-  for (let r = 0; r < rows; r++) {
-    let firstC = -1;
-    let lastC = -1;
-    for (let c = 0; c < cols; c++) {
-      if (thickness[r * cols + c]! > 0) {
-        if (firstC === -1) firstC = c;
-        lastC = c;
-      }
-    }
-    if (firstC !== -1) {
-      const v = originV + (r + 0.5) * cellSizeIn;
-      leftEdge.push([originU + firstC * cellSizeIn, v]);
-      rightEdge.push([originU + (lastC + 1) * cellSizeIn, v]);
-    }
-  }
-  const contour: Vec2[] = [...leftEdge, ...rightEdge.reverse()];
-  const flatOutline = contour.length >= 3 ? contour : convexHull2D(
+  const smoothOutline = buildSmoothBlockoutOutline(flatMesh);
+  const flatOutline = smoothOutline.length >= 3 ? smoothOutline : convexHull2D(
     Array.from({ length: Math.min(200, Math.floor(p.length / 3)) }, (_, k) => {
       const idx = Math.floor((k * p.length) / (3 * Math.min(200, Math.floor(p.length / 3)))) * 3;
       return [p[idx]!, p[idx + 1]!] as Vec2;

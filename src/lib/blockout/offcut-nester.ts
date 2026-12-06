@@ -444,8 +444,9 @@ export function nestPiecesOntoSlabs(
   const allowMirror = options.allowMirror ?? false;
   const grainAligned = options.grainAligned ?? false;
 
-  const gridCell = 0.35;
-  const kerfPadCells = Math.max(1, Math.ceil(kerf / gridCell));
+  const gridCell = 0.25;
+  const kerfLimitSq = (kerf + 0.05) * (kerf + 0.05);
+  const kerfPadCells = Math.max(1, Math.ceil((kerf + 0.05) / gridCell));
 
   type SlabGrid = {
     slab: OffcutSlab;
@@ -478,10 +479,10 @@ export function nestPiecesOntoSlabs(
 
   // Orientations to try:
   // - When `grainAligned` is enabled (Chris Foltz spider-leg / stem workflow), restrict pieces strictly to
-  //   lengthwise grain alignment (0° / 180° ± 8°) so thin segmented limbs NEVER snap across short cross-grain!
+  //   lengthwise grain alignment (0° / 180° ± 5°) so thin segmented limbs NEVER snap across short cross-grain!
   // - Otherwise try every 30° around 360° so curled tentacles tuck tightly into curved bark.
   const angles = grainAligned
-    ? [0, 180, 8, 352, 172, 188]
+    ? [0, 180, 5, 355, 175, 185]
     : [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
   const mirrorModes = allowMirror ? [false, true] : [false];
 
@@ -573,12 +574,14 @@ export function nestPiecesOntoSlabs(
             continue;
           }
 
-          const stepU = grainAligned ? 0.75 : 1.0;
-          const stepV = grainAligned ? 1.0 : 1.25;
-          const vMin = Math.max(0.25 - minRv, 0.25);
-          const vMax = slab.heightIn - 0.25 - maxRv;
-          const uMin = -grid.halfWMax + 0.25 - minRu;
-          const uMax = grid.halfWMax - 0.25 - maxRu;
+          const stepU = grainAligned ? 0.35 : 0.65;
+          const stepV = grainAligned ? 0.6 : 0.9;
+          const vMin = Math.max(0.2 - minRv, 0.2);
+          const vMax = slab.heightIn - 0.2 - maxRv;
+          const uMin = -grid.halfWMax + 0.2 - minRu;
+          const uMax = grid.halfWMax - 0.2 - maxRu;
+          const isFlatFlitch = slab.flatBackThicknessIn !== null;
+          const tiltPenalty = deg === 0 || deg === 180 ? 0 : 0.65;
 
           for (let cv = vMin; cv <= vMax + 1e-4; cv += stepV) {
             for (let cu = uMin; cu <= uMax + 1e-4; cu += stepU) {
@@ -628,9 +631,13 @@ export function nestPiecesOntoSlabs(
                 continue;
               }
 
-              // Score: prefer packing tightly toward base (low v, where log is thickest) & closer to centerline (high clearance),
-              // and prefer slabs that already have pieces or lower index so slabs pack neatly.
-              const score = -cv * 2.0 - Math.abs(cu) * 0.4 + Math.min(minClearance, 2.0) * 1.5;
+              // Score: true Bottom-Left wall-to-wall packing so blanks pack shoulder-to-shoulder with a single
+              // chainsaw kerf between them instead of scattering around centerline and wasting dead wood.
+              const bottomV = cv + minRv;
+              const leftU = cu + minRu;
+              const score = isFlatFlitch
+                ? -bottomV * 3.0 - leftU * 1.6 - tiltPenalty
+                : -bottomV * 2.5 - leftU * 0.9 + Math.min(minClearance, 1.0) * 0.6 - tiltPenalty;
               if (!bestCandidate || score > bestCandidate.score) {
                 bestCandidate = {
                   grid,
@@ -657,7 +664,7 @@ export function nestPiecesOntoSlabs(
 
     if (bestCandidate) {
       const { grid, centerU, centerV, deg, mirrored, minClearance, maxSlabUsed, hitCells } = bestCandidate;
-      // Mark piece cells + kerf buffer on the chosen slab grid.
+      // Mark piece cells + exact circular kerf buffer on the chosen slab grid.
       for (const idx of hitCells) {
         const r = Math.floor(idx / grid.cols);
         const c = idx % grid.cols;
@@ -666,6 +673,7 @@ export function nestPiecesOntoSlabs(
           const rr = r + dr;
           if (rr < 0 || rr >= grid.rows) continue;
           for (let dc = -kerfPadCells; dc <= kerfPadCells; dc++) {
+            if ((dr * dr + dc * dc) * gridCell * gridCell > kerfLimitSq) continue;
             const cc = c + dc;
             if (cc < 0 || cc >= grid.cols) continue;
             const nIdx = rr * grid.cols + cc;

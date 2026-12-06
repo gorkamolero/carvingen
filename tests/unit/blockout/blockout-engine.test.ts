@@ -660,10 +660,21 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
       expect(typeof flitch.flitchMaxOffsetIn).toBe("number");
     }
 
-    // Every single Bend-Point leg segment must obey strict vertical wood grain alignment (0° or 180° ± 8°!)
-    const allowedGrainAngles = new Set([0, 8, 172, 180, 188, 352]);
+    // Every single Bend-Point leg segment must obey strict vertical wood grain alignment (0° or 180° ± 5°!)
+    const allowedGrainAngles = new Set([0, 5, 175, 180, 185, 355]);
     for (const pl of solved.placements) {
       expect(allowedGrainAngles.has(pl.rotationDeg)).toBe(true);
+    }
+
+    // Wall-to-wall Bottom-Left packing must pack >= 12 blanks tightly onto Slab A1 alone (minimal waste!)
+    const onFirstFlitch = solved.placements.filter((p) => p.slabLabel.includes("Slab A1")).length;
+    expect(onFirstFlitch).toBeGreaterThanOrEqual(12);
+
+    // Every spider leg rough blank must be a crisp chainsaw block-out (no jagged pixel stair-step outline!)
+    const legPieces = solved.disassembly.pieces.filter((p) => p.label.startsWith("Leg #"));
+    expect(legPieces.length).toBe(16);
+    for (const leg of legPieces) {
+      expect(leg.roughBlankOutline.length).toBeLessThanOrEqual(12);
     }
   });
 });

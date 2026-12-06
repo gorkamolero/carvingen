@@ -682,29 +682,45 @@ export function renderOffcutSlabTemplate(options: {
       ctx.restore();
     }
 
-    // Label badge at piece center
+    // Label badge at piece center (auto-compacts on narrow shoulder-to-shoulder leg blanks so badges never overlap!)
     const cx = toX(pl.centerUIn);
     const cy = toY(pl.centerVIn);
-    const fontSize = Math.max(11, Math.round(pxPerInch * 0.48));
+    let minBu = Infinity, maxBu = -Infinity, minBv = Infinity, maxBv = -Infinity;
+    for (const [u, v] of roughPoly) {
+      if (u < minBu) minBu = u;
+      if (u > maxBu) maxBu = u;
+      if (v < minBv) minBv = v;
+      if (v > maxBv) maxBv = v;
+    }
+    const blankWIn = Number.isFinite(minBu) ? maxBu - minBu : 4;
+    const blankHIn = Number.isFinite(minBv) ? maxBv - minBv : 4;
+    const isNarrowVertical = blankWIn < 4.0 && blankHIn > blankWIn * 2.2;
+    const fontSize = Math.max(9, Math.round(pxPerInch * (isNarrowVertical ? 0.36 : 0.48)));
     ctx.save();
     ctx.fillStyle = color;
     ctx.strokeStyle = "#000000";
-    ctx.lineWidth = 2;
-    const badgeW = Math.max(62, pxPerInch * 3.5);
-    const badgeH = Math.max(30, pxPerInch * 1.55);
+    ctx.lineWidth = isNarrowVertical ? 1.5 : 2;
+    const badgeW = isNarrowVertical ? Math.max(26, pxPerInch * 1.35) : Math.max(62, pxPerInch * 3.5);
+    const badgeH = isNarrowVertical ? Math.max(26, pxPerInch * 1.45) : Math.max(30, pxPerInch * 1.55);
     ctx.fillRect(cx - badgeW / 2, cy - badgeH / 2, badgeW, badgeH);
     ctx.strokeRect(cx - badgeW / 2, cy - badgeH / 2, badgeW, badgeH);
     ctx.fillStyle = "#ffffff";
     ctx.font = `900 ${fontSize}px ui-monospace, monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(`#${pl.pieceIndex} (${pl.rotationDeg}°)`, cx, cy - badgeH * 0.2);
-    ctx.font = `700 ${Math.round(fontSize * 0.74)}px ui-monospace, monospace`;
-    ctx.fillText(
-      `T:${pl.pieceMaxThicknessIn.toFixed(1)}" +${pl.trimAllowanceIn.toFixed(1)}"TRIM`,
-      cx,
-      cy + badgeH * 0.22,
-    );
+    if (isNarrowVertical) {
+      ctx.fillText(`#${pl.pieceIndex}`, cx, cy - badgeH * 0.2);
+      ctx.font = `700 ${Math.max(8, Math.round(fontSize * 0.78))}px ui-monospace, monospace`;
+      ctx.fillText(`${pl.rotationDeg}°`, cx, cy + badgeH * 0.24);
+    } else {
+      ctx.fillText(`#${pl.pieceIndex} (${pl.rotationDeg}°)`, cx, cy - badgeH * 0.2);
+      ctx.font = `700 ${Math.round(fontSize * 0.74)}px ui-monospace, monospace`;
+      ctx.fillText(
+        `T:${pl.pieceMaxThicknessIn.toFixed(1)}" +${pl.trimAllowanceIn.toFixed(1)}"TRIM`,
+        cx,
+        cy + badgeH * 0.22,
+      );
+    }
     ctx.restore();
   }
 
