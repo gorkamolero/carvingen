@@ -881,14 +881,127 @@ export function computeDepthStepZones(
   return zones;
 }
 
+function polygonSignedArea2D(poly: Vec2[]): number {
+  let area2 = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  return area2 * 0.5;
+}
+
+function pointInTri2D(p: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean {
+  const c1 = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  const c2 = (c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0]);
+  const c3 = (a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0]);
+  return c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6;
+}
+
 /**
- * Builds a detached tentacle blank in 3D world space for:
- * - `chamfered = false` (Steps 2 & 3): thick square-cut offcut slab blank (90° edges like IMG_7073 / IMG_7080),
+ * Ear-clipping triangulation for any simple 2D polygon (including concave C-curved & bowed spider legs!),
+ * returning CCW index triples `[i0, i1, i2]` into the normalized CCW polygon.
+ */
+function triangulateSimplePolygon2D(rawPoly: Vec2[]): { poly: Vec2[]; tris: [number, number, number][] } {
+  // Remove near-duplicate consecutive points
+  const cleaned: Vec2[] = [];
+  for (const pt of rawPoly) {
+    const prev = cleaned[cleaned.length - 1];
+    if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 1e-4) {
+      cleaned.push(pt);
+    }
+  }
+  if (cleaned.length >= 2) {
+    const first = cleaned[0]!;
+    const last = cleaned[cleaned.length - 1]!;
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-4) cleaned.pop();
+  }
+  if (cleaned.length < 3) return { poly: cleaned, tris: [] };
+
+  // Ensure CCW winding (positive signed area)
+  const poly = polygonSignedArea2D(cleaned) < 0 ? [...cleaned].reverse() : cleaned;
+  const idx = poly.map((_, i) => i);
+  const tris: [number, number, number][] = [];
+
+  let guard = poly.length * poly.length + 16;
+  while (idx.length > 3 && guard-- > 0) {
+    let clipped = false;
+    for (let k = 0; k < idx.length; k++) {
+      const iPrev = idx[(k - 1 + idx.length) % idx.length]!;
+      const iCurr = idx[k]!;
+      const iNext = idx[(k + 1) % idx.length]!;
+      const a = poly[iPrev]!;
+      const b = poly[iCurr]!;
+      const c = poly[iNext]!;
+      const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (cross <= 1e-6) continue; // reflex or collinear vertex
+
+      let containsAny = false;
+      for (let m = 0; m < idx.length; m++) {
+        const iTest = idx[m]!;
+        if (iTest === iPrev || iTest === iCurr || iTest === iNext) continue;
+        if (pointInTri2D(poly[iTest]!, a, b, c)) {
+          containsAny = true;
+          break;
+        }
+      }
+      if (!containsAny) {
+        tris.push([iPrev, iCurr, iNext]);
+        idx.splice(k, 1);
+        clipped = true;
+        break;
+      }
+    }
+    if (!clipped) break;
+  }
+  if (idx.length === 3) {
+    tris.push([idx[0]!, idx[1]!, idx[2]!]);
+  }
+  return { poly, tris };
+}
+
+/** Insets a CCW 2D polygon along local averaged inward normals for clean 45° Eight-Side bevels on curved blanks. */
+function insetPolygon2D(ccwPoly: Vec2[], insetDist: number): Vec2[] {
+  const n = ccwPoly.length;
+  const out: Vec2[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const prev = ccwPoly[(i - 1 + n) % n]!;
+    const curr = ccwPoly[i]!;
+    const next = ccwPoly[(i + 1) % n]!;
+    const e1x = curr[0] - prev[0], e1y = curr[1] - prev[1];
+    const e2x = next[0] - curr[0], e2y = next[1] - curr[1];
+    const l1 = Math.hypot(e1x, e1y) || 1;
+    const l2 = Math.hypot(e2x, e2y) || 1;
+    // Left-hand inward normals for CCW polygon
+    const n1x = -e1y / l1, n1y = e1x / l1;
+    const n2x = -e2y / l2, n2y = e2x / l2;
+    let nx = n1x + n2x;
+    let ny = n1y + n2y;
+    const nl = Math.hypot(nx, ny);
+    if (nl < 1e-4) {
+      nx = n1x;
+      ny = n1y;
+    } else {
+      nx /= nl;
+      ny /= nl;
+    }
+    out[i] = [curr[0] + nx * insetDist, curr[1] + ny * insetDist];
+  }
+  return out;
+}
+
+/**
+ * Builds a detached appendage blank in 3D world space for:
+ * - `chamfered = false` (Steps 2 & 3): thick square-cut curved offcut slab blank (90° edges),
  * - `chamfered = true` (Step 4 Eight-Side): knocks all sharp 90° perimeter edges off at 45° (octagonal cross-section!).
+ * Uses proper concave ear-clipping triangulation so curved/bowed spider legs & curled tentacles render cleanly!
  */
 export function buildRoughTentacleBlankWorldMesh(piece: DetachedPiece, chamfered = false): TriangleMesh {
-  const outline = piece.roughBlankOutline.length >= 3 ? piece.roughBlankOutline : piece.flatOutline;
-  if (outline.length < 3) return piece.worldMesh;
+  const rawOutline = piece.roughBlankOutline.length >= 3 ? piece.roughBlankOutline : piece.flatOutline;
+  if (rawOutline.length < 3) return piece.worldMesh;
+
+  const { poly: outline, tris } = triangulateSimplePolygon2D(rawOutline);
+  if (outline.length < 3 || tris.length === 0) return piece.worldMesh;
 
   const [uAxis, vAxis, wAxis] = piece.worldToFlatBasis;
   const center = piece.worldCenterIn;
@@ -926,58 +1039,41 @@ export function buildRoughTentacleBlankWorldMesh(piece: DetachedPiece, chamfered
   const thick = Math.max(0.5, piece.maxThicknessIn);
   const n = outline.length;
 
-  let cu = 0, cv = 0;
-  for (const [u, v] of outline) {
-    cu += u;
-    cv += v;
-  }
-  cu /= n;
-  cv /= n;
-
   if (!chamfered) {
-    // Steps 2-3: Square 90° straight-sawed blank
+    // Steps 2-3: Square 90° straight-sawed curved blank
     for (let i = 0; i < n; i++) {
       const a = outline[i]!;
       const b = outline[(i + 1) % n]!;
       pushQuad(out, toWorld(a[0], a[1], 0), toWorld(b[0], b[1], 0), toWorld(b[0], b[1], thick), toWorld(a[0], a[1], thick));
     }
-    const c0 = toWorld(cu, cv, 0);
-    const c1 = toWorld(cu, cv, thick);
-    for (let i = 0; i < n; i++) {
-      const a = outline[i]!;
-      const b = outline[(i + 1) % n]!;
-      const a0 = toWorld(a[0], a[1], 0), b0 = toWorld(b[0], b[1], 0);
-      const a1 = toWorld(a[0], a[1], thick), b1 = toWorld(b[0], b[1], thick);
-      out.push(c0[0], c0[1], c0[2], b0[0], b0[1], b0[2], a0[0], a0[1], a0[2]);
-      out.push(c1[0], c1[1], c1[2], a1[0], a1[1], a1[2], b1[0], b1[1], b1[2]);
+    for (const [ia, ib, ic] of tris) {
+      const a = outline[ia]!, b = outline[ib]!, c = outline[ic]!;
+      const a0 = toWorld(a[0], a[1], 0), b0 = toWorld(b[0], b[1], 0), c0 = toWorld(c[0], c[1], 0);
+      const a1 = toWorld(a[0], a[1], thick), b1 = toWorld(b[0], b[1], thick), c1 = toWorld(c[0], c[1], thick);
+      out.push(a0[0], a0[1], a0[2], c0[0], c0[1], c0[2], b0[0], b0[1], b0[2]);
+      out.push(a1[0], a1[1], a1[2], b1[0], b1[1], b1[2], c1[0], c1[1], c1[2]);
     }
   } else {
-    // Step 4 (Eight-Side): Knock top & bottom 90° edges off at 45° -> 8-sided chamfered tentacle blank!
+    // Step 4 (Eight-Side): Knock top & bottom 90° edges off at 45° -> 8-sided chamfered curved blank!
     const wBevel = thick * 0.26;
-    const insetFrac = 0.82;
-    const insetPt = (pt: Vec2): Vec2 => [cu + (pt[0] - cu) * insetFrac, cv + (pt[1] - cv) * insetFrac];
+    const insetDist = Math.min(wBevel * 0.85, Math.max(0.12, piece.flatWidthIn * 0.14));
+    const insetOutline = insetPolygon2D(outline, insetDist);
 
     for (let i = 0; i < n; i++) {
       const a = outline[i]!;
       const b = outline[(i + 1) % n]!;
-      const ai = insetPt(a);
-      const bi = insetPt(b);
-      // Lower 45° bevel (w: 0 -> wBevel)
+      const ai = insetOutline[i]!;
+      const bi = insetOutline[(i + 1) % n]!;
       pushQuad(out, toWorld(ai[0], ai[1], 0), toWorld(bi[0], bi[1], 0), toWorld(b[0], b[1], wBevel), toWorld(a[0], a[1], wBevel));
-      // Middle vertical flat side (w: wBevel -> thick - wBevel)
       pushQuad(out, toWorld(a[0], a[1], wBevel), toWorld(b[0], b[1], wBevel), toWorld(b[0], b[1], thick - wBevel), toWorld(a[0], a[1], thick - wBevel));
-      // Upper 45° bevel (w: thick - wBevel -> thick)
       pushQuad(out, toWorld(a[0], a[1], thick - wBevel), toWorld(b[0], b[1], thick - wBevel), toWorld(bi[0], bi[1], thick), toWorld(ai[0], ai[1], thick));
     }
-    const c0 = toWorld(cu, cv, 0);
-    const c1 = toWorld(cu, cv, thick);
-    for (let i = 0; i < n; i++) {
-      const ai = insetPt(outline[i]!);
-      const bi = insetPt(outline[(i + 1) % n]!);
-      const a0 = toWorld(ai[0], ai[1], 0), b0 = toWorld(bi[0], bi[1], 0);
-      const a1 = toWorld(ai[0], ai[1], thick), b1 = toWorld(bi[0], bi[1], thick);
-      out.push(c0[0], c0[1], c0[2], b0[0], b0[1], b0[2], a0[0], a0[1], a0[2]);
-      out.push(c1[0], c1[1], c1[2], a1[0], a1[1], a1[2], b1[0], b1[1], b1[2]);
+    for (const [ia, ib, ic] of tris) {
+      const a = insetOutline[ia]!, b = insetOutline[ib]!, c = insetOutline[ic]!;
+      const a0 = toWorld(a[0], a[1], 0), b0 = toWorld(b[0], b[1], 0), c0 = toWorld(c[0], c[1], 0);
+      const a1 = toWorld(a[0], a[1], thick), b1 = toWorld(b[0], b[1], thick), c1 = toWorld(c[0], c[1], thick);
+      out.push(a0[0], a0[1], a0[2], c0[0], c0[1], c0[2], b0[0], b0[1], b0[2]);
+      out.push(a1[0], a1[1], a1[2], b1[0], b1[1], b1[2], c1[0], c1[1], c1[2]);
     }
   }
 

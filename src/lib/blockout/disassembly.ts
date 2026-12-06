@@ -406,14 +406,14 @@ function simplifyBlockoutEdge(pts: Vec2[], toleranceIn: number, side: -1 | 1): V
  * - Gently bowed spider legs keep 2–4 smooth bow segments so the carver sees the exact bow.
  * - Curled tentacles preserve their concave curve so adjacent tentacles still nest tightly.
  */
-function buildSmoothBlockoutOutline(flatMesh: TriangleMesh, simplifyToleranceIn = 0.16): Vec2[] {
+function buildSmoothBlockoutOutline(flatMesh: TriangleMesh, simplifyToleranceIn = 0.08): Vec2[] {
   const p = flatMesh.positions;
   const b = flatMesh.bounds;
   if (p.length < 9 || b.height < 1e-4 || b.width < 1e-4) return [];
 
   const aspect = b.height / Math.max(b.width, 0.25);
-  // Slender limbs (spider legs, stems) use 7 crisp stations; wide/curled appendages (octopus tentacles) use 12.
-  const numBands = aspect >= 2.2 ? 7 : 12;
+  // 9 smooth stations for slender bowed limbs (spider legs, stems) and 12 for wide/curled appendages (octopus tentacles)
+  const numBands = aspect >= 2.2 ? 9 : 12;
   const bandH = b.height / numBands;
 
   const bandMinU = new Float32Array(numBands).fill(Infinity);
