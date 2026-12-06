@@ -11,16 +11,24 @@ Canonical chainsaw-carving workflow rules established by Hank Scheel & Chris Fol
    - Zero rounding or surface texture before Steps 1–3 are complete; never add wood back between stages.
    - Limb templates and Steps 2–3 must show **definite, smooth, flat-sided curved/bowed block-out blanks** (capturing each limb's true bow with clean saw-cuttable lines — never jagged pixel stair-steps or fake surface detail).
 
-2. **Disassemble & Re-Orient Independently to Maximize the Entire Log**
-   - Every separate body and appendage will be carved independently, then **re-oriented, screwed, and glued back together** on the base — so **in-log orientation is completely independent of final assembled display pose**.
-   - Never freeze multi-body scenes (like Apple Core + Black Widow Body) side-by-side inside the log if stacking/rotating them vertically inside the center slab uses ~95–98% of the log's full height and diameter!
-   - Always maximize the carving scale to use as much of the main log as possible (`scaleStrategy: "fill-log"`), harvesting the main log's side slabs first and pulling extra yard slabs only if limbs overflow.
+2. **Competition Single-Log Maximization & Minimal Scrap Pile**
+   - **Current primary focus:** Competition-style **single-log builds** (demo-ready for Chris Foltz & competition carvers). Every structural piece — **core blocks, curved limbs, AND the live-edge base slab** — must come out of the **same single log**.
+   - Competition judging rewards **maximum finished sculpture scale** AND **maximum wood utilization / minimal scrap pile**.
+   - Every separate body and appendage will be carved independently, then **re-oriented, screwed, and glued back together** — so **in-log orientation is completely independent of final assembled display pose**.
+   - Let the solver optimize center slab width (rather than hard-locking 9–10") together with stacked core blocks, side flitches, and the base slab off the same log to maximize finished scale and shrink the scrap pile.
 
-3. **Center Slab vs. Gang-Sliced 2" Side Slabs**
-   - **Middle of the log (`~9–10"` center slab):** Produces the big core block(s). Multi-body scenes (like Spiders Lunchbox's upright Apple Core + low horizontal Black Widow Body) are carved as **separate unconnected core pieces** mounted onto a separate live-edge base slab.
-   - **Both outside edges of the log:** Gang-sliced into parallel **`2"` flat-sided flitches** (`Slab A1/A2...`, `Slab B1/B2...`) for thin limbs, legs, stems, and accents (or kept as thick curved slabs `Slab A/B` for thick curled tentacles).
+3. **Center Slab vs. Gang-Sliced 2" Side Slabs + Same-Log Base Slab**
+   - **Middle of the log:** Produces the big core block(s) stacked/rotated inside the center slab to use ~95–98% of the log height (e.g. Apple Core + Black Widow Body separated by a horizontal bucking cut).
+   - **Both outside edges of the log:** Gang-sliced into parallel **`2"` flat-sided flitches** (`Slab A1/A2...`, `Slab B1/B2...`) for curved limbs, stems, accents, AND harvesting the **live-edge base slab** from one of the wide outer slabs of the same log.
 
-4. **Anatomical Bend-Point Segmentation, Grain Orientation & Tight Nesting**
-   - On thin, angled limbs (like spider legs), **never cut a sharp V-bend out of one piece** — short cross-grain at the knee snaps and wastes slab wood.
-   - Split every angled limb right at its anatomical **`"Bend Point"` joints** (e.g. 3 curved/bowed segments per spider leg: `Femur` + `Tibia` + `Tarsus/Claw` = 24 curved blanks for 8 legs), each keeping its natural curved bow, flat miter mating faces, and `+1.5"` extra butt trim length (`trimAllowanceIn`) to scribe and trim to a tight joint.
-   - Lock every thin limb segment **parallel to the vertical wood grain (`0° / 180° ± 5°`)** and pack blanks **tight wall-to-wall** (nested like spoons with single-kerf spacing — zero wasted dead gaps across the slab).
+4. **Grain Structure ("Pull Points"), Smooth Curves & Per-Joint Bevel Math**
+   - **Smooth curves are fine in one blank** — a `2"` blank can hold plenty of sweeping bow. What you MUST split is any **sharp knee bend / corner under load ("pull point")** where cross-grain / end-grain will snap under load or wood-drying checks. (Low-stress decorative tips like a small beak can tolerate end-grain; load-bearing limbs/legs cannot.)
+   - **Mathematical Per-Joint Trim Allowance (Not a Flat Constant):** Every joint's extra length allowance must scale with **butt width `D` and joint pitch angle `θ`** (how far off a straight 90° butt cut the limb pitches):
+     - `trimAllowanceIn ≈ D × tan(θ) + scribeMargin`
+     - Thin `1.5"` spider legs at a miter pitch need `~1.5"–2.0"`; a massive `18"` round arm joint pitched off 90° needs `~6"+` so you can angle-cut one side while leaving the point on the other.
+     - Straight-out 90° joints need minimal extra trim; high-pitch angled joints get extra allowance automatically and are labeled per piece.
+   - Lock every thin limb segment **parallel to the vertical wood grain (`0° / 180° ± 5°`)** and pack blanks cleanly with minimal waste.
+
+5. **Roadmap (Captured from Hank for Upcoming Releases)**
+   - **Multi-Log Giant Builds** (e.g. 20-ft multi-log sculptures with extra pre-step intake: number/sizes of logs, site specs).
+   - **Official Competition Judging Criteria Engine** (scoring wood yield, scrap-pile minimization, silhouette impact, and competition ruleset as Hank gathers feedback from Chris & fellow carvers).
