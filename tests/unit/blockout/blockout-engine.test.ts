@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { disassembleMeshByCutPlanes, suggestCutPlanesForMesh } from "@/lib/blockout/disassembly";
+import {
+  computeJointTrimAllowanceIn,
+  disassembleMeshByCutPlanes,
+  suggestCutPlanesForMesh,
+} from "@/lib/blockout/disassembly";
 import {
   analyzeSingleLogBlockout,
   createTriangleMesh,
@@ -344,7 +348,8 @@ describe("Hank's 7-Step Block-Out Progression, Cut Categorization & Trim Tail Al
     expect(solved.slabs[0]!.sourceCutLabel).toContain("Cut 1");
     expect(solved.slabs[1]!.sourceCutLabel).toContain("Cut 2");
     for (const piece of solved.disassembly.pieces) {
-      expect(piece.trimAllowanceIn).toBeCloseTo(1.5, 2);
+      expect(piece.trimAllowanceIn).toBeGreaterThanOrEqual(0.75);
+      expect(piece.trimAllowanceIn).toBeLessThanOrEqual(4.5);
       expect(piece.trimTailOutline.length).toBe(4);
       expect(piece.roughBlankOutline.length).toBeGreaterThanOrEqual(3);
       const roughBlankWorld = buildRoughTentacleBlankWorldMesh(piece);
@@ -353,7 +358,8 @@ describe("Hank's 7-Step Block-Out Progression, Cut Categorization & Trim Tail Al
     for (const pl of solved.placements) {
       expect(pl.sourceCutLabel).toMatch(/Cut [12]/);
       expect(pl.placedTrimTail.length).toBe(4);
-      expect(pl.trimAllowanceIn).toBeCloseTo(1.5, 2);
+      expect(pl.trimAllowanceIn).toBeGreaterThanOrEqual(0.75);
+      expect(pl.trimAllowanceIn).toBeLessThanOrEqual(4.5);
     }
 
     // Step 1 (Template): Center core slab + separated curved offcut slabs
@@ -683,5 +689,30 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
       expect(leg.roughBlankOutline.length).toBeGreaterThanOrEqual(6);
       expect(leg.roughBlankOutline.length).toBeLessThanOrEqual(20);
     }
+
+    // Competition single-log rule: live-edge base slab is harvested from an unused wide primary slab of the SAME log!
+    expect(solved.slabs.some((s) => s.label.includes("Live-Edge Base Slab"))).toBe(true);
+
+    // Step 3 chunky plunge-stop cuts: fewer major flat depth stops (<= 4 distinct shelves, never noisy micro-terraces)
+    const stackedGrid = buildDepthReliefGrid(
+      solved.disassembly.packedCoreMesh!,
+      "width",
+      solved.coreAnalysis.firstCut.positiveOffsetIn,
+      4,
+    );
+    expect(stackedGrid.levelsIn.length).toBeLessThanOrEqual(4);
+  });
+
+  it("computes per-joint bevel/trim allowance mathematically from butt diameter and pitch angle (Hank's shop rule)", () => {
+    const straightSpiderLeg = computeJointTrimAllowanceIn(1.5, 0, 1.5);
+    const angledSpiderLeg = computeJointTrimAllowanceIn(1.6, (35 * Math.PI) / 180, 1.5);
+    const giantPitchedArm = computeJointTrimAllowanceIn(18, (20 * Math.PI) / 180, 1.5);
+
+    expect(straightSpiderLeg).toBeGreaterThanOrEqual(0.75);
+    expect(straightSpiderLeg).toBeLessThanOrEqual(1.25);
+    expect(angledSpiderLeg).toBeGreaterThanOrEqual(1.5);
+    expect(angledSpiderLeg).toBeLessThanOrEqual(2.25);
+    expect(giantPitchedArm).toBeGreaterThanOrEqual(6.0);
+    expect(computeJointTrimAllowanceIn(18, (20 * Math.PI) / 180, 0)).toBe(0);
   });
 });

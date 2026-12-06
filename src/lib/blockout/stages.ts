@@ -244,9 +244,11 @@ export function buildDepthReliefGrid(
   const uSpan = Math.max(uMax - uMin, 1);
   const ySpan = Math.max(b.height, 1);
 
-  const targetCell = Math.max(0.75, Math.min(1.6, Math.max(uSpan, ySpan) / 28));
-  const cols = Math.max(10, Math.min(36, Math.ceil(uSpan / targetCell)));
-  const rows = Math.max(16, Math.min(48, Math.ceil(ySpan / targetCell)));
+  // Big, chunky flat chainsaw plunge-stop grid (~1.9"–2.6" cells) so Step 3 shows fewer major flat stop-cuts
+  // instead of noisy pixel stair-steps that look like rounding — while remaining 100% strictly conservative!
+  const targetCell = Math.max(1.15, Math.min(2.4, Math.max(uSpan, ySpan) / 19));
+  const cols = Math.max(8, Math.min(24, Math.ceil(uSpan / targetCell)));
+  const rows = Math.max(12, Math.min(32, Math.ceil(ySpan / targetCell)));
   const cellUIn = uSpan / cols;
   const cellYIn = ySpan / rows;
   const originU = uMin;
@@ -342,15 +344,16 @@ export function buildDepthReliefGrid(
     }
   }
 
-  const steps = Math.max(2, Math.min(8, Math.round(depthLevelsCount)));
-  const maxUsablePush = Math.max(1.0, slabHalfSpanIn * 0.85);
-  const depthStepIn = Math.max(0.5, Math.round((maxUsablePush / steps) * 4) / 4);
+  // Fewer, bolder chainsaw stop-cut shelves (default 2–3 big flat depth stops: 0.0" proud boss, mid shelf, deep pocket)
+  // so Step 3 reads as real chunky plunge-stop cuts rather than fine concentric rounding terraces!
+  const steps = Math.max(2, Math.min(4, Math.round(depthLevelsCount * 0.6)));
+  const maxUsablePush = Math.max(1.0, slabHalfSpanIn * 0.84);
+  const depthStepIn = Math.max(0.75, Math.round((maxUsablePush / steps) * 4) / 4);
 
   const pushPosIn = new Float32Array(total);
   const pushNegIn = new Float32Array(total);
   const rawPushPosIn = new Float32Array(total);
   const rawPushNegIn = new Float32Array(total);
-  const levelSet = new Set<number>();
 
   for (let idx = 0; idx < total; idx++) {
     if (!occupied[idx]) continue;
@@ -363,10 +366,49 @@ export function buildDepthReliefGrid(
     const qNeg = Math.min(slabHalfSpanIn - 0.35, Math.floor(rawNeg / depthStepIn) * depthStepIn);
     pushPosIn[idx] = Math.max(0, qPos);
     pushNegIn[idx] = Math.max(0, qNeg);
+  }
+
+  // Conservative chunky-plane consolidation (leaves MORE proud wood, NEVER undercuts rawPush!):
+  // Any narrow 1-cell recessed notch flanked on opposite sides by prouder flat planes merges flush with the
+  // prouder plane, turning fussy terraces into clean, wide, flat chainsaw stop-cut faces!
+  const consolidateConservative = (arr: Float32Array) => {
+    const src = new Float32Array(arr);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        if (!occupied[idx]) continue;
+        const cur = src[idx]!;
+        let prouderCount = 0;
+        let maxProuder = cur;
+        const dirs: readonly [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+        for (const [dc, dr] of dirs) {
+          const nc = c + dc;
+          const nr = r + dr;
+          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+          const nIdx = nr * cols + nc;
+          if (!occupied[nIdx]) continue;
+          const nv = src[nIdx]!;
+          if (nv < cur - 1e-4) {
+            prouderCount++;
+            if (nv < maxProuder) maxProuder = nv;
+          }
+        }
+        // If 2+ orthogonal neighbors sit prouder (e.g. narrow rim terrace or corner notch), keep this cell prouder too!
+        if (prouderCount >= 2) {
+          arr[idx] = maxProuder;
+        }
+      }
+    }
+  };
+  consolidateConservative(pushPosIn);
+  consolidateConservative(pushNegIn);
+
+  const levelSet = new Set<number>();
+  for (let idx = 0; idx < total; idx++) {
+    if (!occupied[idx]) continue;
     levelSet.add(pushPosIn[idx]!);
     levelSet.add(pushNegIn[idx]!);
   }
-
   const levelsIn = Array.from(levelSet).sort((a, b) => a - b);
 
   return {

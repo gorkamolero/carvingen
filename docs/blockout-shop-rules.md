@@ -7,7 +7,7 @@ Canonical chainsaw-carving workflow rules established by Hank Scheel & Chris Fol
    - Build the entire sculpture, cut plan, and slab breakdown *out of* that real anatomy and form — never generic placeholder tubes or straight sticks.
 
 1. **Exact 7-Step Monotonically Subtractive Progression**
-   - `1. Template` → `2. Profile` → `3. Set Depth` (critical checkpoint — flat 90° push-in cuts only) → `4. Eight-Side` (45° corner knocks) → `5. Rounding` → `6. Detail` → `7. Clean / Finish`.
+   - `1. Template` → `2. Profile` → `3. Set Depth` (critical checkpoint — **big, chunky, flat chainsaw plunge-stop cuts only**, fewer major stop-cut planes removing unwanted waste while conservatively preserving proud wood for detail; zero fake micro-rounding!) → `4. Eight-Side` (45° corner knocks) → `5. Rounding` → `6. Detail` → `7. Clean / Finish`.
    - Zero rounding or surface texture before Steps 1–3 are complete; never add wood back between stages.
    - Limb templates and Steps 2–3 must show **definite, smooth, flat-sided curved/bowed block-out blanks** (capturing each limb's true bow with clean saw-cuttable lines — never jagged pixel stair-steps or fake surface detail).
 
@@ -27,8 +27,12 @@ Canonical chainsaw-carving workflow rules established by Hank Scheel & Chris Fol
      - `trimAllowanceIn ≈ D × tan(θ) + scribeMargin`
      - Thin `1.5"` spider legs at a miter pitch need `~1.5"–2.0"`; a massive `18"` round arm joint pitched off 90° needs `~6"+` so you can angle-cut one side while leaving the point on the other.
      - Straight-out 90° joints need minimal extra trim; high-pitch angled joints get extra allowance automatically and are labeled per piece.
-   - Lock every thin limb segment **parallel to the vertical wood grain (`0° / 180° ± 5°`)** and pack blanks cleanly with minimal waste.
+   - Lock every thin limb segment **parallel to the vertical wood grain (`0° / 180° ± 5°`)** and flat-pack curved blanks tight like bananas/spoons with **`3/8"–1/2"` saw kerf spacing** (confirmed exact shop standard by Hank).
 
-5. **Roadmap (Captured from Hank for Upcoming Releases)**
+5. **Re-Assembly Handoff (Gorilla Glue & TimberLOKs)**
+   - Keep assembly clean and practical: **clear numbered part tags (`#1A`, `#1B`, `#1C`...) + rotatable 3D assembled view**.
+   - Do **not** clutter templates with protractor miter-angle specs — carvers fit miter angles freehand with the chainsaw and fasten with **Gorilla Glue + TimberLOKs**.
+
+6. **Roadmap (Captured from Hank for Upcoming Releases)**
    - **Multi-Log Giant Builds** (e.g. 20-ft multi-log sculptures with extra pre-step intake: number/sizes of logs, site specs).
    - **Official Competition Judging Criteria Engine** (scoring wood yield, scrap-pile minimization, silhouette impact, and competition ruleset as Hank gathers feedback from Chris & fellow carvers).

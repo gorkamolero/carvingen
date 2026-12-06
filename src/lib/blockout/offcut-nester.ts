@@ -1184,9 +1184,27 @@ export function evaluateDisassemblyAtScale(
 
   // Only keep shop spare slabs that actually received at least one nested piece!
   const usedSlabIds = new Set(placements.map((p) => p.slabId).filter(Boolean));
-  const keptSlabs = allSlabs.filter(
-    (s) => s.category !== "Shop Spare Slab" || usedSlabIds.has(s.id),
-  );
+  const keptSlabs = allSlabs
+    .filter((s) => s.category !== "Shop Spare Slab" || usedSlabIds.has(s.id))
+    .map((s) => ({ ...s }));
+
+  // Competition single-log rule (Hank): when a multi-core scene (e.g. Apple Core + Black Widow) needs a live-edge
+  // base slab, harvest it from the widest unused primary outer slab of the SAME log to minimize the scrap pile!
+  if ((disassembly.coreBlocks?.length ?? 0) >= 2) {
+    const baseCandidate = keptSlabs
+      .filter(
+        (s) =>
+          s.logId === options.primaryLog.id &&
+          !usedSlabIds.has(s.id) &&
+          (s.category === "Gang-Sliced Flitch" || s.category === "Primary Side Offcut") &&
+          s.flatHalfWidthBaseIn * 2 >= 12,
+      )
+      .sort((a, b) => b.flatHalfWidthBaseIn - a.flatHalfWidthBaseIn)[0];
+    if (baseCandidate) {
+      baseCandidate.label = `${baseCandidate.label} · Live-Edge Base Slab`;
+      baseCandidate.sourceCutLabel = `${baseCandidate.sourceCutLabel} (Harvested as Live-Edge Base)`;
+    }
+  }
 
   const enabledCutCount = cutPlanes.filter((cp) => cp.enabled).length;
   const allCutsResolved =

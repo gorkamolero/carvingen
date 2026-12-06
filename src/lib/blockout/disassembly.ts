@@ -566,6 +566,28 @@ function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.25
 }
 
 /**
+ * Mathematical per-joint bevel & scribe-fit trim allowance (Hank's shop rule):
+ * - Straight 90° butt joints need only a modest scribe margin.
+ * - Angled / pitched joints need `buttDiameter × tan(pitchAngle)` to cut the bevel on one side
+ *   while leaving the point on the other (e.g. ~1.5–2" on thin spider legs, ~6"+ on an 18" pitched arm!).
+ */
+export function computeJointTrimAllowanceIn(
+  buttDiameterIn: number,
+  pitchAngleRad: number,
+  baseTrimIn = 1.5,
+): number {
+  if (baseTrimIn <= 0.05) return 0;
+  const userScale = baseTrimIn / 1.5;
+  const d = Math.max(0.5, buttDiameterIn);
+  const clampedPitch = Math.max(0, Math.min(Math.PI * 0.32, Math.abs(pitchAngleRad)));
+  const bevelRunout = d * Math.tan(clampedPitch);
+  const scribeMargin = Math.max(0.75, Math.min(2.0, d * 0.22));
+  const raw = (bevelRunout + scribeMargin) * userScale;
+  const rounded = Math.round(raw * 4) / 4;
+  return Math.max(0.75 * userScale, Math.min(d * 0.65 + 2.5, rounded));
+}
+
+/**
  * Splits a 3D sculpture mesh (already in physical inches & rotated) into:
  *   - 1 Central Core Body (with flat capped glue/screw mating faces), and
  *   - N Detached Appendages (e.g. 8 octopus tentacles), each with flat mating face,
@@ -922,7 +944,15 @@ export function disassembleMeshByCutPlanes(
 
     const flatFrame = computeFlattestSideDownFrame(piecePos, normal);
     const flatMesh = createTriangleMesh(flatFrame.flatPositions);
-    const trimAllowanceIn = Math.max(0, options.trimAllowanceIn ?? 1.5);
+    const baseTrim = Math.max(0, options.trimAllowanceIn ?? 1.5);
+
+    // Measure each piece's actual joint pitch angle off the mating face normal (0° = straight 90° butt cut,
+    // higher pitch = deeper angled bevel runout) so trim allowance scales mathematically per piece!
+    const depVec = sub3(flatFrame.center, [cx, cy, cz]);
+    const depLen = Math.hypot(depVec[0], depVec[1], depVec[2]);
+    const cosPitch = depLen > 1e-4 ? Math.max(0.42, Math.min(1, Math.abs(dot3(depVec, normal) / depLen))) : 1;
+    const pitchAngleRad = Math.acos(cosPitch);
+    const trimAllowanceIn = computeJointTrimAllowanceIn(maxDiam, pitchAngleRad, baseTrim);
 
     // Project flat mating face outline into flat (u, v) coordinates so Hank sees the glue/screw butt on Slab A-D!
     const [uAxis, vAxis] = flatFrame.basis;
