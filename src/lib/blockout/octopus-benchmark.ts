@@ -10,13 +10,66 @@ type TentacleBlueprint = {
   root: [number, number, number];
   /** Outward direction at the root (defines the flat chainsaw joinery cut plane!). */
   outDir: [number, number, number];
+  /** Explicit curl-plane normal so flattening compresses strictly out-of-plane into 3" slabs! */
+  planeNormal?: [number, number, number];
   /** Control points extending from root out into a dramatic planar/curled Chris Foltz tentacle. */
   points: [number, number, number][];
   baseRadius: number;
   tipRadius: number;
-  /** Flatten ratio perpendicular to the tentacle's curl plane so it fits thick curved-bark offcut slabs realistically! */
+  /** Flatten ratio perpendicular to the tentacle's curl plane so it fits thick parallel/bark offcut slabs realistically! */
   flatness: number;
+  /** Override tubular segments (higher for 360° loops & snail spirals so cutout eyes stay crisp). */
+  tubularSegs?: number;
 };
+
+/**
+ * Generates 3D control points for an equal-length string-wrapped tentacle (Hank's shop method in
+ * IMG_7072 / IMG_7073: lay one fixed-length string into an S-wave, closed-eye loop, or tight snail
+ * spiral on the 3" side flitch, spray-paint over it, and plunge-cut the center eye!).
+ *
+ * Normalizes the 2D planar string curve (outside the core cut plane) to exact `targetStringLen`,
+ * then prepends a short internal anchor stub inside the core so the root cut plane cleanly severs it.
+ */
+function buildStringWrappedTentaclePoints(options: {
+  root: [number, number, number];
+  outDir: [number, number, number];
+  sideDir: [number, number, number];
+  /** 2D string curve in (alongOut, alongSide) starting at [0, 0] on the cut plane. */
+  curve2d: [number, number][];
+  targetStringLen: number;
+  anchorStubLen?: number;
+}): { points: [number, number, number][]; planeNormal: [number, number, number] } {
+  const out = new THREE.Vector3(...options.outDir).normalize();
+  const sideRaw = new THREE.Vector3(...options.sideDir);
+  // Gram-Schmidt orthogonalize sideDir against outDir so the string lies strictly in one flat slab plane
+  const side = sideRaw.addScaledVector(out, -sideRaw.dot(out)).normalize();
+  const normal = new THREE.Vector3().crossVectors(out, side).normalize();
+
+  // Measure the CatmullRom arc length of the 2D string curve and scale uniformly to exact targetStringLen!
+  const tempCurve = new THREE.CatmullRomCurve3(
+    options.curve2d.map(([s, t]) => new THREE.Vector3(s, t, 0)),
+  );
+  const rawLen = Math.max(tempCurve.getLength(), 1e-4);
+  const scale = options.targetStringLen / rawLen;
+
+  const rootV = new THREE.Vector3(...options.root);
+  const stubLen = options.anchorStubLen ?? 2.3;
+  const stubPt = rootV.clone().addScaledVector(out, -stubLen);
+
+  const points: [number, number, number][] = [[stubPt.x, stubPt.y, stubPt.z]];
+  for (const [s, t] of options.curve2d) {
+    const p = rootV
+      .clone()
+      .addScaledVector(out, s * scale)
+      .addScaledVector(side, t * scale);
+    points.push([p.x, p.y, p.z]);
+  }
+
+  return {
+    points,
+    planeNormal: [normal.x, normal.y, normal.z],
+  };
+}
 
 function createTubeAlongCurve(
   points: [number, number, number][],
@@ -27,23 +80,28 @@ function createTubeAlongCurve(
   flatness = 0.72,
   capStart = true,
   suckerAmp = 0.08,
+  explicitPlaneNormal?: [number, number, number],
 ): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
   const frames = curve.computeFrenetFrames(tubularSegs, false);
 
-  // Estimate best-fit curl plane normal from start->mid->end so we subtly flatten along the out-of-plane normal
-  // (and place subtle sculpted sucker ridges on the underside!).
-  const p0 = new THREE.Vector3(...points[0]!);
-  const pMid = new THREE.Vector3(...points[Math.floor(points.length / 2)]!);
-  const pEnd = new THREE.Vector3(...points[points.length - 1]!);
-  const planeNormal = new THREE.Vector3()
-    .subVectors(pMid, p0)
-    .cross(new THREE.Vector3().subVectors(pEnd, p0));
-  if (planeNormal.lengthSq() < 1e-6) {
-    // For straight segmented limbs, flatten strictly orthogonal to the tube tangent so end rings stay planar!
-    planeNormal.copy(frames.binormals[0]!);
+  // Use explicit curl-plane normal when provided (essential for 360° closed loops & spirals where p0/pMid/pEnd can be collinear!)
+  let planeNormal: THREE.Vector3;
+  if (explicitPlaneNormal) {
+    planeNormal = new THREE.Vector3(...explicitPlaneNormal).normalize();
+  } else {
+    const p0 = new THREE.Vector3(...points[0]!);
+    const pMid = new THREE.Vector3(...points[Math.floor(points.length / 2)]!);
+    const pEnd = new THREE.Vector3(...points[points.length - 1]!);
+    planeNormal = new THREE.Vector3()
+      .subVectors(pMid, p0)
+      .cross(new THREE.Vector3().subVectors(pEnd, p0));
+    if (planeNormal.lengthSq() < 1e-6) {
+      // For straight segmented limbs, flatten strictly orthogonal to the tube tangent so end rings stay planar!
+      planeNormal.copy(frames.binormals[0]!);
+    }
+    planeNormal.normalize();
   }
-  planeNormal.normalize();
 
   const positions: number[] = [];
   const indices: number[] = [];
@@ -128,196 +186,269 @@ export function buildOctopusProofBenchmark(): {
   const root = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial();
 
-  // 1) Flared pedestal base (matches IMG_7079 & IMG_7104)
-  const baseGeom = new THREE.CylinderGeometry(3.6, 6.2, 13, 18, 3);
+  // 1) Flared pedestal base — slim in X (~9.4" finished center slab!) while flared wide front-to-back in Z
+  //    to match Hank's IMG_7071 & IMG_7079 center slab silhouette and maximize side flitch wood!
+  const baseGeom = new THREE.CylinderGeometry(3.0, 5.0, 13, 18, 3);
   const baseMesh = new THREE.Mesh(baseGeom, mat);
-  baseMesh.position.set(0, 6.5, 0);
+  baseMesh.scale.set(0.74, 1.0, 1.24);
+  baseMesh.position.set(0, 6.5, 0.2);
   root.add(baseMesh);
 
-  // 2) Central core column & recessed back spine (sweeps back so there is a real recessed cove like IMG_7071 / IMG_7079!)
-  const collarGeom = new THREE.CylinderGeometry(3.8, 3.2, 26, 16, 4);
+  // 2) Central core column & recessed back spine (carves the deep cove below the mantle like IMG_7071 / IMG_7079)
+  const collarGeom = new THREE.CylinderGeometry(3.0, 2.6, 26, 16, 4);
   const collarMesh = new THREE.Mesh(collarGeom, mat);
-  collarMesh.scale.set(0.88, 1, 1.08);
-  collarMesh.position.set(0, 25, -1.6);
+  collarMesh.scale.set(0.84, 1, 1.08);
+  collarMesh.position.set(0, 25, -1.8);
   root.add(collarMesh);
 
-  // 3) Sculpted bulbous Octopus Mantle / Head (projects boldly forward in +Z like IMG_7075 & IMG_7079!)
-  const mantleGeom = new THREE.SphereGeometry(5.8, 18, 14);
+  // 3) Sculpted bulbous Octopus Mantle / Head (projects boldly forward in +Z while staying inside ~9.4" X center slab!)
+  const mantleGeom = new THREE.SphereGeometry(5.4, 18, 14);
   const mantleMesh = new THREE.Mesh(mantleGeom, mat);
-  mantleMesh.scale.set(0.76, 1.24, 1.12);
-  mantleMesh.position.set(0, 23.5, 3.1);
+  mantleMesh.scale.set(0.68, 1.26, 1.2);
+  mantleMesh.position.set(0, 23.5, 2.9);
   mantleMesh.rotation.x = 0.22;
   root.add(mantleMesh);
 
-  // 4) Pronounced twin eye bosses jutting out on the sides of the brow (exact proud square boss in IMG_7079!)
+  // 4) Pronounced twin eye bosses jutting forward on the brow (proud chunky blocks in Step 3 IMG_7079!)
   for (const side of [-1, 1]) {
-    const eyeGeom = new THREE.SphereGeometry(1.65, 12, 10);
+    const eyeGeom = new THREE.SphereGeometry(1.22, 12, 10);
     const eye = new THREE.Mesh(eyeGeom, mat);
-    eye.position.set(side * 3.8, 30.8, 5.1);
+    eye.scale.set(0.82, 1.05, 1.25);
+    eye.position.set(side * 2.65, 31.0, 5.4);
     root.add(eye);
   }
 
-  // 5) Upper crown / curved top crest arching slightly forward over the brow (like top of IMG_7071 & IMG_7079!)
-  const hubGeom = new THREE.CylinderGeometry(4.2, 4.5, 10, 16);
+  // 5) Upper crown / curved top crest arching forward over the brow (IMG_7071 & IMG_7079)
+  const hubGeom = new THREE.CylinderGeometry(3.0, 3.3, 9.2, 16);
   const hub = new THREE.Mesh(hubGeom, mat);
-  hub.scale.set(0.95, 1, 1.25);
-  hub.position.set(0, 41, -0.4);
+  hub.scale.set(0.88, 1, 1.28);
+  hub.position.set(0, 40.2, -0.3);
   root.add(hub);
 
-  // 6) 8 Dramatic Chris Foltz Tentacles — each starts inside the core & extends outward across a clean flat cut plane
-  // positioned just outside the core hub/mantle wall so each chainsaw cut severs ONLY that tentacle!
+  // 6) 8 EQUAL-LENGTH STRING-WRAPPED TENTACLES (Hank's IMG_7072 / IMG_7073 / IMG_7104 method):
+  //    Every single tentacle uses the EXACT same string arc length (33.5 raw units ≈ 39.5" finished),
+  //    wrapped strictly flat in its own slab plane so all 8 fit cleanly inside 2.75" parallel side flitches
+  //    of ONE single 54"×24"→21" competition log — with genuine plunge-cut open eyes on the loops & spirals!
+  const TARGET_STRING_LEN = 33.5;
+
+  const makeWrapped = (spec: {
+    index: number;
+    label: string;
+    root: [number, number, number];
+    outDir: [number, number, number];
+    sideDir: [number, number, number];
+    curve2d: [number, number][];
+    baseRadius?: number;
+    tipRadius?: number;
+    flatness?: number;
+    tubularSegs?: number;
+  }): TentacleBlueprint => {
+    const wrapped = buildStringWrappedTentaclePoints({
+      root: spec.root,
+      outDir: spec.outDir,
+      sideDir: spec.sideDir,
+      curve2d: spec.curve2d,
+      targetStringLen: TARGET_STRING_LEN,
+    });
+    return {
+      index: spec.index,
+      label: spec.label,
+      root: spec.root,
+      outDir: spec.outDir,
+      planeNormal: wrapped.planeNormal,
+      points: wrapped.points,
+      baseRadius: spec.baseRadius ?? 1.6,
+      tipRadius: spec.tipRadius ?? 0.42,
+      flatness: spec.flatness ?? 0.56,
+      tubularSegs: spec.tubularSegs ?? 38,
+    };
+  };
+
   const blueprints: TentacleBlueprint[] = [
-    // #1: Upper Right Towering Reach (like IMG_7104 top-right tall tentacle)
-    {
+    // #1: Top Right Soaring S-Wave (IMG_7072 top string / IMG_7104 tall right arm -> ~82" finished height!)
+    makeWrapped({
       index: 1,
-      label: "Tentacle #1 (Top Right)",
-      root: [4.6, 46.2, 0.2],
-      outDir: [0.46, 0.89, 0.02],
-      points: [
-        [2.2, 42.0, 0.2],
-        [4.6, 46.2, 0.25],
-        [7.6, 53.5, 0.35],
-        [10.8, 62.5, 0.45],
-        [13.0, 68.5, 0.35],
-        [10.4, 70.0, 0.25],
+      label: "Tentacle #1 (Top Right S-Wave)",
+      root: [2.4, 45.6, 0.2],
+      outDir: [0.3, 0.954, 0.0],
+      sideDir: [0.954, -0.3, 0.0],
+      curve2d: [
+        [0.0, 0.0],
+        [4.8, 1.4],
+        [11.0, 4.0],
+        [17.8, 2.6],
+        [23.8, -0.4],
+        [26.8, -4.0],
+        [24.0, -6.4],
+        [21.2, -4.4],
       ],
-      baseRadius: 1.95,
-      tipRadius: 0.52,
-      flatness: 0.68,
-    },
-    // #2: Upper Left Curled Crest (like IMG_7104 top-left hook)
-    {
+      baseRadius: 1.6,
+    }),
+    // #2: Top Left Soaring S-Wave Hook (IMG_7104 top-left crest)
+    makeWrapped({
       index: 2,
-      label: "Tentacle #2 (Top Left)",
-      root: [-4.6, 46.2, 0.2],
-      outDir: [-0.48, 0.88, 0.02],
-      points: [
-        [-2.2, 42.0, 0.2],
-        [-4.6, 46.2, 0.25],
-        [-9.8, 53.2, 0.35],
-        [-15.8, 60.0, 0.45],
-        [-18.6, 63.8, 0.4],
-        [-15.2, 65.0, 0.3],
-        [-13.4, 61.5, 0.3],
+      label: "Tentacle #2 (Top Left S-Wave)",
+      root: [-2.4, 45.6, 0.2],
+      outDir: [-0.34, 0.94, 0.0],
+      sideDir: [-0.94, -0.34, 0.0],
+      curve2d: [
+        [0.0, 0.0],
+        [4.8, 1.8],
+        [10.8, 4.8],
+        [17.4, 3.8],
+        [22.6, 0.4],
+        [24.8, -3.6],
+        [21.4, -6.0],
+        [19.0, -3.6],
       ],
-      baseRadius: 1.95,
-      tipRadius: 0.52,
-      flatness: 0.68,
-    },
-    // #3: Mid-Upper Right Sweeping Arm (glues onto flat right side cheek of core!)
-    {
+      baseRadius: 1.6,
+    }),
+    // #3: Mid-Upper Right 360° Closed-Eye Loop-de-Loop (exact IMG_7072 bottom & IMG_7073 bottom ribbon loop!)
+    makeWrapped({
       index: 3,
-      label: "Tentacle #3 (Upper Right Sweep)",
-      root: [5.6, 37.6, 0.4],
+      label: "Tentacle #3 (Right Closed-Eye Loop)",
+      root: [3.85, 37.8, 0.5],
       outDir: [1.0, 0.0, 0.0],
-      points: [
-        [2.6, 36.8, 0.3],
-        [5.8, 37.7, 0.4],
-        [13.2, 38.8, 0.6],
-        [21.2, 41.5, 0.75],
-        [25.2, 46.8, 0.7],
-        [22.8, 49.4, 0.6],
+      sideDir: [0.0, 1.0, 0.0],
+      curve2d: [
+        [0.0, 0.0],
+        [4.8, 0.3],
+        [9.4, 1.1],
+        [12.0, 3.8],
+        [10.4, 7.2],
+        [6.4, 7.0],
+        [5.0, 4.0],
+        [7.2, 1.2],
+        [13.0, -0.4],
+        [19.4, 0.8],
+        [21.6, 3.4],
       ],
-      baseRadius: 1.9,
-      tipRadius: 0.5,
-      flatness: 0.68,
-    },
-    // #4: Mid-Upper Left Outstretched S-Curve (glues onto flat left side cheek of core!)
-    {
+      baseRadius: 1.58,
+      tipRadius: 0.42,
+      tubularSegs: 44,
+    }),
+    // #4: Mid-Upper Left 360° Closed-Eye Loop-de-Loop (asymmetric twin of IMG_7073 bottom!)
+    makeWrapped({
       index: 4,
-      label: "Tentacle #4 (Upper Left Sweep)",
-      root: [-5.6, 37.6, 0.4],
+      label: "Tentacle #4 (Left Closed-Eye Loop)",
+      root: [-3.85, 37.8, 0.5],
       outDir: [-1.0, 0.0, 0.0],
-      points: [
-        [-2.6, 36.8, 0.3],
-        [-5.8, 37.7, 0.4],
-        [-13.4, 41.2, 0.6],
-        [-21.0, 46.4, 0.75],
-        [-24.8, 49.8, 0.7],
-        [-22.6, 52.0, 0.6],
+      sideDir: [0.0, 1.0, 0.0],
+      curve2d: [
+        [0.0, 0.0],
+        [4.8, 0.5],
+        [9.4, 1.5],
+        [11.8, 4.5],
+        [10.0, 7.8],
+        [6.0, 7.4],
+        [4.8, 4.2],
+        [7.2, 1.4],
+        [13.2, 0.0],
+        [19.4, 1.6],
+        [21.4, 4.2],
       ],
-      baseRadius: 1.9,
-      tipRadius: 0.5,
-      flatness: 0.68,
-    },
-    // #5: Mid Right Tight Spiral Curl (like IMG_7104 lower-right spiral!)
-    {
+      baseRadius: 1.58,
+      tipRadius: 0.42,
+      tubularSegs: 44,
+    }),
+    // #5: Lower Right Tight 360°+ Snail Spiral (exact IMG_7073 top & IMG_7104 lower-right spiral with open eye!)
+    makeWrapped({
       index: 5,
-      label: "Tentacle #5 (Lower Right Curl)",
-      root: [5.6, 29.0, 0.5],
+      label: "Tentacle #5 (Lower Right Spiral)",
+      root: [3.85, 28.0, 0.7],
       outDir: [1.0, 0.0, 0.0],
-      points: [
-        [2.6, 29.8, 0.4],
-        [5.8, 28.8, 0.5],
-        [11.4, 24.4, 0.65],
-        [16.8, 23.6, 0.75],
-        [19.2, 27.4, 0.7],
-        [16.6, 30.2, 0.6],
-        [14.2, 28.2, 0.6],
+      sideDir: [0.0, 1.0, 0.0],
+      curve2d: [
+        [0.0, 0.0],
+        [4.0, -2.4],
+        [9.0, -4.4],
+        [14.0, -2.6],
+        [15.0, 2.2],
+        [11.8, 5.8],
+        [7.0, 5.0],
+        [5.0, 1.0],
+        [6.6, -3.0],
+        [10.0, -3.4],
       ],
-      baseRadius: 1.85,
-      tipRadius: 0.48,
-      flatness: 0.68,
-    },
-    // #6: Mid Left Tight Spiral Curl (like IMG_7104 lower-left loop!)
-    {
+      baseRadius: 1.6,
+      tipRadius: 0.42,
+      tubularSegs: 44,
+    }),
+    // #6: Lower Left Tight 360°+ Snail Spiral (exact IMG_7104 lower-left spiral with open eye!)
+    makeWrapped({
       index: 6,
-      label: "Tentacle #6 (Lower Left Curl)",
-      root: [-5.6, 29.0, 0.5],
+      label: "Tentacle #6 (Lower Left Spiral)",
+      root: [-3.85, 28.0, 0.7],
       outDir: [-1.0, 0.0, 0.0],
-      points: [
-        [-2.6, 29.8, 0.4],
-        [-5.8, 28.8, 0.5],
-        [-11.8, 24.8, 0.65],
-        [-17.2, 24.6, 0.75],
-        [-18.8, 28.6, 0.7],
-        [-15.8, 30.8, 0.6],
-        [-13.6, 28.2, 0.6],
+      sideDir: [0.0, 1.0, 0.0],
+      curve2d: [
+        [0.0, 0.0],
+        [4.0, -2.2],
+        [9.2, -4.2],
+        [14.2, -2.2],
+        [14.8, 2.6],
+        [11.4, 6.0],
+        [6.6, 5.0],
+        [4.8, 1.0],
+        [6.6, -2.8],
+        [10.0, -3.2],
       ],
-      baseRadius: 1.85,
-      tipRadius: 0.48,
-      flatness: 0.68,
-    },
-    // #7: Rear-Right Arching Curl
-    {
+      baseRadius: 1.6,
+      tipRadius: 0.42,
+      tubularSegs: 44,
+    }),
+    // #7: Rear Right Framing C-Scroll (sweeps back & up behind mantle like IMG_7104!)
+    makeWrapped({
       index: 7,
-      label: "Tentacle #7 (Back Right Arch)",
-      root: [4.4, 35.0, -5.2],
-      outDir: [0.65, 0.34, -0.68],
-      points: [
-        [2.0, 33.4, -2.5],
-        [4.8, 35.3, -5.6],
-        [9.2, 39.0, -9.6],
-        [12.6, 44.0, -12.8],
-        [11.0, 47.4, -11.4],
-        [8.6, 45.8, -9.2],
+      label: "Tentacle #7 (Back Right Scroll)",
+      root: [3.1, 34.4, -4.6],
+      outDir: [0.68, 0.24, -0.69],
+      sideDir: [-0.17, 0.97, 0.17],
+      curve2d: [
+        [0.0, 0.0],
+        [4.6, 1.6],
+        [9.8, 5.2],
+        [13.8, 10.0],
+        [14.0, 14.8],
+        [9.8, 17.0],
+        [6.4, 14.6],
+        [6.8, 11.4],
       ],
-      baseRadius: 1.8,
-      tipRadius: 0.48,
-      flatness: 0.68,
-    },
-    // #8: Rear-Left Arching Curl
-    {
+      baseRadius: 1.58,
+    }),
+    // #8: Rear Left Framing C-Scroll (sweeps back & up behind mantle like IMG_7104!)
+    makeWrapped({
       index: 8,
-      label: "Tentacle #8 (Back Left Arch)",
-      root: [-4.4, 35.0, -5.2],
-      outDir: [-0.65, 0.34, -0.68],
-      points: [
-        [-2.0, 33.4, -2.5],
-        [-4.8, 35.3, -5.6],
-        [-9.2, 39.0, -9.6],
-        [-12.6, 44.0, -12.8],
-        [-11.0, 47.4, -11.4],
-        [-8.6, 45.8, -9.2],
+      label: "Tentacle #8 (Back Left Scroll)",
+      root: [-3.1, 34.4, -4.6],
+      outDir: [-0.68, 0.24, -0.69],
+      sideDir: [0.17, 0.97, 0.17],
+      curve2d: [
+        [0.0, 0.0],
+        [4.6, 1.6],
+        [9.8, 5.2],
+        [13.8, 10.0],
+        [14.0, 14.8],
+        [9.8, 17.0],
+        [6.4, 14.6],
+        [6.8, 11.4],
       ],
-      baseRadius: 1.8,
-      tipRadius: 0.48,
-      flatness: 0.68,
-    },
+      baseRadius: 1.58,
+    }),
   ];
 
   for (const bp of blueprints) {
-    const geom = createTubeAlongCurve(bp.points, bp.baseRadius, bp.tipRadius, 12, 22, bp.flatness);
+    const geom = createTubeAlongCurve(
+      bp.points,
+      bp.baseRadius,
+      bp.tipRadius,
+      12,
+      bp.tubularSegs ?? 36,
+      bp.flatness,
+      true,
+      0.08,
+      bp.planeNormal,
+    );
     root.add(new THREE.Mesh(geom, mat));
   }
 
@@ -353,7 +484,7 @@ export function buildOctopusProofBenchmark(): {
       label: bp.label,
       origin,
       normal,
-      radius: 0.042,
+      radius: 0.036,
       enabled: true,
     };
   });

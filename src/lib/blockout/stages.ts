@@ -1,3 +1,5 @@
+import { ShapeUtils, Vector2 } from "three";
+
 import { createTriangleMesh } from "@/lib/blockout/mesh-math";
 import { slabFlatHalfWidthAt, slabThicknessAt } from "@/lib/blockout/offcut-nester";
 import type {
@@ -933,75 +935,6 @@ function polygonSignedArea2D(poly: Vec2[]): number {
   return area2 * 0.5;
 }
 
-function pointInTri2D(p: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean {
-  const c1 = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-  const c2 = (c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0]);
-  const c3 = (a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0]);
-  return c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6;
-}
-
-/**
- * Ear-clipping triangulation for any simple 2D polygon (including concave C-curved & bowed spider legs!),
- * returning CCW index triples `[i0, i1, i2]` into the normalized CCW polygon.
- */
-function triangulateSimplePolygon2D(rawPoly: Vec2[]): { poly: Vec2[]; tris: [number, number, number][] } {
-  // Remove near-duplicate consecutive points
-  const cleaned: Vec2[] = [];
-  for (const pt of rawPoly) {
-    const prev = cleaned[cleaned.length - 1];
-    if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 1e-4) {
-      cleaned.push(pt);
-    }
-  }
-  if (cleaned.length >= 2) {
-    const first = cleaned[0]!;
-    const last = cleaned[cleaned.length - 1]!;
-    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-4) cleaned.pop();
-  }
-  if (cleaned.length < 3) return { poly: cleaned, tris: [] };
-
-  // Ensure CCW winding (positive signed area)
-  const poly = polygonSignedArea2D(cleaned) < 0 ? [...cleaned].reverse() : cleaned;
-  const idx = poly.map((_, i) => i);
-  const tris: [number, number, number][] = [];
-
-  let guard = poly.length * poly.length + 16;
-  while (idx.length > 3 && guard-- > 0) {
-    let clipped = false;
-    for (let k = 0; k < idx.length; k++) {
-      const iPrev = idx[(k - 1 + idx.length) % idx.length]!;
-      const iCurr = idx[k]!;
-      const iNext = idx[(k + 1) % idx.length]!;
-      const a = poly[iPrev]!;
-      const b = poly[iCurr]!;
-      const c = poly[iNext]!;
-      const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-      if (cross <= 1e-6) continue; // reflex or collinear vertex
-
-      let containsAny = false;
-      for (let m = 0; m < idx.length; m++) {
-        const iTest = idx[m]!;
-        if (iTest === iPrev || iTest === iCurr || iTest === iNext) continue;
-        if (pointInTri2D(poly[iTest]!, a, b, c)) {
-          containsAny = true;
-          break;
-        }
-      }
-      if (!containsAny) {
-        tris.push([iPrev, iCurr, iNext]);
-        idx.splice(k, 1);
-        clipped = true;
-        break;
-      }
-    }
-    if (!clipped) break;
-  }
-  if (idx.length === 3) {
-    tris.push([idx[0]!, idx[1]!, idx[2]!]);
-  }
-  return { poly, tris };
-}
-
 /** Insets a CCW 2D polygon along local averaged inward normals for clean 45° Eight-Side bevels on curved blanks. */
 function insetPolygon2D(ccwPoly: Vec2[], insetDist: number): Vec2[] {
   const n = ccwPoly.length;
@@ -1034,16 +967,25 @@ function insetPolygon2D(ccwPoly: Vec2[], insetDist: number): Vec2[] {
 
 /**
  * Builds a detached appendage blank in 3D world space for:
- * - `chamfered = false` (Steps 2 & 3): thick square-cut curved offcut slab blank (90° edges),
+ * - `chamfered = false` (Steps 2 & 3): thick square-cut curved offcut slab blank (90° edges + open loop eyes!),
  * - `chamfered = true` (Step 4 Eight-Side): knocks all sharp 90° perimeter edges off at 45° (octagonal cross-section!).
- * Uses proper concave ear-clipping triangulation so curved/bowed spider legs & curled tentacles render cleanly!
+ * Uses Three.js `ShapeUtils.triangulateShape` (Mapbox earcut) so concave curved blanks AND hollow
+ * string-wrapped spiral/loop tentacles render with razor-clean open plunge-cut eyes and zero stray triangles!
  */
 export function buildRoughTentacleBlankWorldMesh(piece: DetachedPiece, chamfered = false): TriangleMesh {
   const rawOutline = piece.roughBlankOutline.length >= 3 ? piece.roughBlankOutline : piece.flatOutline;
   if (rawOutline.length < 3) return piece.worldMesh;
 
-  const { poly: outline, tris } = triangulateSimplePolygon2D(rawOutline);
-  if (outline.length < 3 || tris.length === 0) return piece.worldMesh;
+  const holes = (piece.roughBlankHoles ?? []).filter((h) => h.length >= 3);
+  const outerCCW = polygonSignedArea2D(rawOutline) < 0 ? [...rawOutline].reverse() : [...rawOutline];
+  const holesCW = holes.map((h) => (polygonSignedArea2D(h) > 0 ? [...h].reverse() : [...h]));
+
+  const contourV2 = outerCCW.map(([u, v]) => new Vector2(u, v));
+  const holeV2s = holesCW.map((h) => h.map(([u, v]) => new Vector2(u, v)));
+  const triPoly: Vec2[] = [...outerCCW, ...holesCW.flat()];
+  const faces = ShapeUtils.triangulateShape(contourV2, holeV2s);
+  const outline = outerCCW;
+  if (outline.length < 3 || faces.length === 0) return piece.worldMesh;
 
   const [uAxis, vAxis, wAxis] = piece.worldToFlatBasis;
   const center = piece.worldCenterIn;
@@ -1081,15 +1023,22 @@ export function buildRoughTentacleBlankWorldMesh(piece: DetachedPiece, chamfered
   const thick = Math.max(0.5, piece.maxThicknessIn);
   const n = outline.length;
 
-  if (!chamfered) {
-    // Steps 2-3: Square 90° straight-sawed curved blank
+  if (!chamfered || holesCW.length > 0) {
+    // Square 90° straight-sawed blank walls (outer perimeter + inner cutout hole walls!)
     for (let i = 0; i < n; i++) {
       const a = outline[i]!;
       const b = outline[(i + 1) % n]!;
       pushQuad(out, toWorld(a[0], a[1], 0), toWorld(b[0], b[1], 0), toWorld(b[0], b[1], thick), toWorld(a[0], a[1], thick));
     }
-    for (const [ia, ib, ic] of tris) {
-      const a = outline[ia]!, b = outline[ib]!, c = outline[ic]!;
+    for (const holeCW of holesCW) {
+      for (let i = 0; i < holeCW.length; i++) {
+        const a = holeCW[i]!;
+        const b = holeCW[(i + 1) % holeCW.length]!;
+        pushQuad(out, toWorld(a[0], a[1], 0), toWorld(b[0], b[1], 0), toWorld(b[0], b[1], thick), toWorld(a[0], a[1], thick));
+      }
+    }
+    for (const [ia, ib, ic] of faces) {
+      const a = triPoly[ia!]!, b = triPoly[ib!]!, c = triPoly[ic!]!;
       const a0 = toWorld(a[0], a[1], 0), b0 = toWorld(b[0], b[1], 0), c0 = toWorld(c[0], c[1], 0);
       const a1 = toWorld(a[0], a[1], thick), b1 = toWorld(b[0], b[1], thick), c1 = toWorld(c[0], c[1], thick);
       out.push(a0[0], a0[1], a0[2], c0[0], c0[1], c0[2], b0[0], b0[1], b0[2]);
@@ -1110,8 +1059,12 @@ export function buildRoughTentacleBlankWorldMesh(piece: DetachedPiece, chamfered
       pushQuad(out, toWorld(a[0], a[1], wBevel), toWorld(b[0], b[1], wBevel), toWorld(b[0], b[1], thick - wBevel), toWorld(a[0], a[1], thick - wBevel));
       pushQuad(out, toWorld(a[0], a[1], thick - wBevel), toWorld(b[0], b[1], thick - wBevel), toWorld(bi[0], bi[1], thick), toWorld(ai[0], ai[1], thick));
     }
-    for (const [ia, ib, ic] of tris) {
-      const a = insetOutline[ia]!, b = insetOutline[ib]!, c = insetOutline[ic]!;
+    const insetFaces = ShapeUtils.triangulateShape(
+      insetOutline.map(([u, v]) => new Vector2(u, v)),
+      [],
+    );
+    for (const [ia, ib, ic] of insetFaces) {
+      const a = insetOutline[ia!]!, b = insetOutline[ib!]!, c = insetOutline[ic!]!;
       const a0 = toWorld(a[0], a[1], 0), b0 = toWorld(b[0], b[1], 0), c0 = toWorld(c[0], c[1], 0);
       const a1 = toWorld(a[0], a[1], thick), b1 = toWorld(b[0], b[1], thick), c1 = toWorld(c[0], c[1], thick);
       out.push(a0[0], a0[1], a0[2], c0[0], c0[1], c0[2], b0[0], b0[1], b0[2]);

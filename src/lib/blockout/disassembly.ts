@@ -493,10 +493,168 @@ function buildSmoothBlockoutOutline(flatMesh: TriangleMesh, simplifyToleranceIn 
 }
 
 /**
+ * Extracts exact closed boundary loops (outer ribbon contour + any open interior cutout eyes for
+ * string-wrapped spiral / loop-de-loop tentacles!) from a 2D occupancy grid, then applies 2-pass
+ * Chaikin corner-cutting smoothing so templates & 3D block-outs show crisp organic chainsaw curves
+ * with zero pixel stair-steps!
+ */
+function extractSmoothedMaskLoops(
+  thickness: Float32Array,
+  cols: number,
+  rows: number,
+  originU: number,
+  originV: number,
+  cellSizeIn: number,
+): { outer: Vec2[]; holes: Vec2[][]; hasMultiSpan: boolean } {
+  // Detect whether any horizontal row crosses 2+ disconnected wood spans separated by >= 2 empty cells
+  // (the exact geometric signature of a curled hook, spiral, or closed loop-de-loop!).
+  let multiSpanRows = 0;
+  for (let r = 0; r < rows; r++) {
+    let spans = 0;
+    let inWood = false;
+    let emptyGap = 0;
+    for (let c = 0; c < cols; c++) {
+      const occ = thickness[r * cols + c]! > 0;
+      if (occ) {
+        if (!inWood) {
+          if (spans === 0 || emptyGap >= 2) spans++;
+          inWood = true;
+        }
+        emptyGap = 0;
+      } else if (inWood) {
+        emptyGap++;
+        if (emptyGap >= 2) inWood = false;
+      }
+    }
+    if (spans >= 2) multiSpanRows++;
+  }
+  const hasMultiSpan = multiSpanRows >= 3;
+
+  // Collect directed grid boundary edges with occupied wood on the LEFT (CCW outer, CW interior hole!)
+  const isOcc = (c: number, r: number) =>
+    c >= 0 && c < cols && r >= 0 && r < rows && thickness[r * cols + c]! > 0;
+
+  const adj = new Map<string, { to: string; pt: [number, number] }[]>();
+  const keyOf = (x: number, y: number) => `${x},${y}`;
+  const addEdge = (x0: number, y0: number, x1: number, y1: number) => {
+    const k0 = keyOf(x0, y0);
+    const k1 = keyOf(x1, y1);
+    let list = adj.get(k0);
+    if (!list) {
+      list = [];
+      adj.set(k0, list);
+    }
+    list.push({ to: k1, pt: [x1, y1] });
+  };
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!isOcc(c, r)) continue;
+      if (!isOcc(c, r - 1)) addEdge(c, r, c + 1, r); // bottom edge -> right
+      if (!isOcc(c + 1, r)) addEdge(c + 1, r, c + 1, r + 1); // right edge -> up
+      if (!isOcc(c, r + 1)) addEdge(c + 1, r + 1, c, r + 1); // top edge -> left
+      if (!isOcc(c - 1, r)) addEdge(c, r + 1, c, r); // left edge -> down
+    }
+  }
+
+  // Stitch directed edges into closed loops (preferring right-turn on figure-8 pinch vertices so holes stay clean!)
+  const rawLoops: Vec2[][] = [];
+  for (const [startKey, startList] of adj.entries()) {
+    while (startList.length > 0) {
+      const first = startList.pop()!;
+      const [sx, sy] = startKey.split(",").map(Number) as [number, number];
+      const pts: [number, number][] = [[sx, sy]];
+      let curKey = first.to;
+      let curPt = first.pt;
+      let guard = cols * rows * 4 + 32;
+
+      while (curKey !== startKey && guard-- > 0) {
+        pts.push(curPt);
+        const nextList = adj.get(curKey);
+        if (!nextList || nextList.length === 0) break;
+        const next = nextList.pop()!;
+        curKey = next.to;
+        curPt = next.pt;
+      }
+
+      if (pts.length >= 4) {
+        // Drop redundant collinear grid vertices first
+        const simplified: Vec2[] = [];
+        const n = pts.length;
+        for (let i = 0; i < n; i++) {
+          const prev = pts[(i - 1 + n) % n]!;
+          const curr = pts[i]!;
+          const next = pts[(i + 1) % n]!;
+          const dx1 = curr[0] - prev[0], dy1 = curr[1] - prev[1];
+          const dx2 = next[0] - curr[0], dy2 = next[1] - curr[1];
+          if (dx1 * dy2 - dy1 * dx2 !== 0) {
+            simplified.push([originU + curr[0] * cellSizeIn, originV + curr[1] * cellSizeIn]);
+          }
+        }
+        if (simplified.length >= 3) rawLoops.push(simplified);
+      }
+    }
+  }
+
+  if (rawLoops.length === 0) {
+    return { outer: [], holes: [], hasMultiSpan };
+  }
+
+  // Smooth closed polygon via 2-pass Chaikin corner-cutting + RDP cleanup (crisp organic ribbon curves!)
+  const smoothClosed = (poly: Vec2[]): Vec2[] => {
+    let cur = poly;
+    for (let pass = 0; pass < 2; pass++) {
+      const next: Vec2[] = [];
+      const n = cur.length;
+      for (let i = 0; i < n; i++) {
+        const a = cur[i]!;
+        const b = cur[(i + 1) % n]!;
+        next.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+        next.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      cur = next;
+    }
+    // Downsample points closer than 0.28" so outline stays crisp & light
+    const out: Vec2[] = [];
+    for (const pt of cur) {
+      const prev = out[out.length - 1];
+      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.28) {
+        out.push(pt);
+      }
+    }
+    return out.length >= 3 ? out : cur;
+  };
+
+  const signedArea = (poly: Vec2[]) => {
+    let a = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p0 = poly[i]!;
+      const p1 = poly[(i + 1) % poly.length]!;
+      a += p0[0] * p1[1] - p1[0] * p0[1];
+    }
+    return a * 0.5;
+  };
+
+  // Positive signed area = outer CCW boundary; negative signed area = interior CW cutout eye!
+  const outers = rawLoops
+    .map((poly) => ({ poly, area: signedArea(poly) }))
+    .filter((l) => l.area > 0)
+    .sort((a, b) => b.area - a.area);
+  const holes = rawLoops
+    .map((poly) => ({ poly, area: signedArea(poly) }))
+    .filter((l) => l.area < -0.9) // only genuine sawable interior loop eyes (>= ~0.9 sq in)
+    .sort((a, b) => a.area - b.area)
+    .map((l) => smoothClosed(l.poly));
+
+  const outer = outers[0] ? smoothClosed(outers[0].poly) : [];
+  return { outer, holes, hasMultiSpan };
+}
+
+/**
  * Rasterizes the flat-oriented piece onto a 2D grid (cellSizeIn = 0.25") to build:
  *  - exact local thickness map `thickness[row * cols + col]` (for 2.5D curved-bark verification), AND
- *  - a crisp, smooth, chainsaw-cuttable block-out outline polygon (straight or gently bowed blanks
- *    without jagged pixel stair-steps, while preserving concave curves on curled tentacles).
+ *  - a crisp, smooth, chainsaw-cuttable block-out outline polygon (+ any open interior cutout holes
+ *    on spiral / string-wrapped loop tentacles!).
  */
 function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.25) {
   const b = flatMesh.bounds;
@@ -551,7 +709,9 @@ function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.25
     }
   }
 
-  const smoothOutline = buildSmoothBlockoutOutline(flatMesh);
+  const maskLoops = extractSmoothedMaskLoops(thickness, cols, rows, originU, originV, cellSizeIn);
+  const useMaskRibbon = maskLoops.outer.length >= 3 && (maskLoops.holes.length > 0 || maskLoops.hasMultiSpan);
+  const smoothOutline = useMaskRibbon ? maskLoops.outer : buildSmoothBlockoutOutline(flatMesh);
   const flatOutline = smoothOutline.length >= 3 ? smoothOutline : convexHull2D(
     Array.from({ length: Math.min(200, Math.floor(p.length / 3)) }, (_, k) => {
       const idx = Math.floor((k * p.length) / (3 * Math.min(200, Math.floor(p.length / 3)))) * 3;
@@ -562,6 +722,7 @@ function buildPieceHeightMapAndOutline(flatMesh: TriangleMesh, cellSizeIn = 0.25
   return {
     heightMap: { cellSizeIn, cols, rows, originU, originV, thickness },
     flatOutline,
+    holes: useMaskRibbon ? maskLoops.holes : [],
   };
 }
 
@@ -1049,6 +1210,7 @@ export function disassembleMeshByCutPlanes(
       flatMesh,
       flatOutline: netProfile.flatOutline,
       roughBlankOutline: roughProfile.flatOutline,
+      roughBlankHoles: roughProfile.holes.length > 0 ? roughProfile.holes : undefined,
       trimTailOutline,
       trimAllowanceIn,
       heightMap: roughProfile.heightMap,

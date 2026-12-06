@@ -499,6 +499,9 @@ export function ModesPanel({ studio }: { studio: BlockoutStudio }) {
         mode: "disassembly",
         benchmarkPreset: "octopus-proof",
         selectedDesignId: null,
+        offcutResawMode: "gang-flitches",
+        flitchThicknessIn: 2.75,
+        grainAlignedNesting: false,
         cutPlanes: octo.cutPlanes,
         disassemblyScaleOverride: null,
       });

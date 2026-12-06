@@ -197,6 +197,8 @@ export type DetachedPiece = {
   flatOutline: Vec2[];
   /** Oversized rough-cut blank outline including extra `trimAllowanceIn` tail at the mating butt! */
   roughBlankOutline: Vec2[];
+  /** Optional open interior cutout holes (e.g. closed spiral / string-loop eyes on Octopus tentacles!). */
+  roughBlankHoles?: Vec2[][];
   /** Extra trim tail polygon at the mating butt (rendered hatched on Slab A-D templates). */
   trimTailOutline: Vec2[];
   /** Extra trim length added at the mating butt (inches). */
@@ -321,6 +323,8 @@ export type NestedPlacement = {
   placedOutline: Vec2[];
   /** Transformed oversized rough-cut blank polygon (includes extra trim tail!) on the slab (u, v). */
   placedRoughOutline: Vec2[];
+  /** Optional transformed open interior cutout holes (spiral / string-loop eyes) on the slab (u, v). */
+  placedHoles?: Vec2[][];
   /** Transformed hatched trim-tail extension polygon at the mating butt. */
   placedTrimTail: Vec2[];
   placedMatingEdge: Vec2[];

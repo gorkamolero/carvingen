@@ -711,6 +711,9 @@ export function nestPiecesOntoSlabs(
         slabMaxThicknessUsedIn: maxSlabUsed,
         placedOutline: piece.flatOutline.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
         placedRoughOutline: piece.roughBlankOutline.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
+        placedHoles: piece.roughBlankHoles?.map((hole) =>
+          hole.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
+        ),
         placedTrimTail: piece.trimTailOutline.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
         placedMatingEdge: piece.matingEdgeFlat.map((pt) => transformPoint2D(pt, centerU, centerV, cos, sin, mirrored)),
         sourceCutLabel: grid.slab.sourceCutLabel,

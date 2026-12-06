@@ -666,7 +666,7 @@ export function renderOffcutSlabTemplate(options: {
     const color = pieceColor(pl.pieceIndex);
     const roughPoly = pl.placedRoughOutline.length >= 3 ? pl.placedRoughOutline : pl.placedOutline;
 
-    // 1) Outer bold Rough-Cut Blank (what Hank actually chainsaws out of the slab!)
+    // 1) Outer bold Rough-Cut Blank (what Hank actually chainsaws out of the slab — with open cutout loop eyes!)
     if (roughPoly.length >= 3) {
       ctx.save();
       ctx.fillStyle = oculusMode ? `${color}72` : `${color}30`;
@@ -678,8 +678,35 @@ export function renderOffcutSlabTemplate(options: {
         else ctx.lineTo(toX(u), toY(v));
       });
       ctx.closePath();
-      ctx.fill();
+      if (pl.placedHoles && pl.placedHoles.length > 0) {
+        for (const hole of pl.placedHoles) {
+          if (hole.length < 3) continue;
+          hole.forEach(([u, v], idx) => {
+            if (idx === 0) ctx.moveTo(toX(u), toY(v));
+            else ctx.lineTo(toX(u), toY(v));
+          });
+          ctx.closePath();
+        }
+      }
+      ctx.fill("evenodd");
       ctx.stroke();
+
+      // Highlight open interior plunge-cut eyes (string-wrapped spiral / loop-de-loop cutouts like IMG_7073!)
+      if (pl.placedHoles && pl.placedHoles.length > 0) {
+        ctx.strokeStyle = oculusMode ? "#ffd400" : "#dc2626";
+        ctx.lineWidth = Math.max(1.6, pxPerInch * 0.08);
+        ctx.setLineDash([pxPerInch * 0.22, pxPerInch * 0.14]);
+        for (const hole of pl.placedHoles) {
+          if (hole.length < 3) continue;
+          ctx.beginPath();
+          hole.forEach(([u, v], idx) => {
+            if (idx === 0) ctx.moveTo(toX(u), toY(v));
+            else ctx.lineTo(toX(u), toY(v));
+          });
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
       ctx.restore();
     }
 

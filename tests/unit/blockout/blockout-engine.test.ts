@@ -715,4 +715,42 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
     expect(giantPitchedArm).toBeGreaterThanOrEqual(6.0);
     expect(computeJointTrimAllowanceIn(18, (20 * Math.PI) / 180, 0)).toBe(0);
   });
+
+  it("Octopus equal-length string-wrapped loops & spirals fit 8/8 inside ONE log's 2.75\" flitches with open plunge-cut eyes", () => {
+    const octo = getBenchmarkPreset("octopus-proof");
+    const solved = solveMaxDisassemblyScale(octo.mesh, octo.cutPlanes, {
+      primaryLog: octo.recommendedLog,
+      firstCutPair: "width",
+      coreSlabCutMode: "two-sided",
+      offcutResawMode: "gang-flitches",
+      flitchThicknessIn: 2.75,
+      kerfIn: 0.375,
+      safetyMarginIn: 0.25,
+      trimAllowanceIn: 1.5,
+      grainAligned: false,
+      rotationMode: "manual",
+      manualRotationDeg: 0,
+      allowSpareSlabs: true,
+    });
+
+    // Competition single-log fit: 100% of 54" log height, slim ~9-10" center slab, 8/8 tentacles with ZERO spare slabs!
+    expect(solved.allPiecesFit).toBe(true);
+    expect(solved.fittingPieceCount).toBe(8);
+    expect(solved.coreAnalysis.finishedHeightIn).toBeGreaterThanOrEqual(53.5);
+    expect(solved.coreAnalysis.finishedWidthIn).toBeLessThanOrEqual(10.5);
+    expect(solved.finishedHeightIn).toBeGreaterThanOrEqual(80);
+    const spareSlabs = solved.slabs.filter((s) => s.category === "Shop Spare Slab");
+    expect(spareSlabs).toHaveLength(0);
+
+    // Closed-eye loops (#3, #4) & tight snail spirals (#5, #6) preserve genuine open plunge-cut interior eyes
+    const holedPieces = solved.disassembly.pieces.filter((p) => (p.roughBlankHoles?.length ?? 0) >= 1);
+    expect(holedPieces.length).toBeGreaterThanOrEqual(4);
+    const holedPlacements = solved.placements.filter((pl) => (pl.placedHoles?.length ?? 0) >= 1);
+    expect(holedPlacements.length).toBeGreaterThanOrEqual(4);
+
+    // 3D rough blank extrusion on a hollow loop emits valid triangulated geometry (outer + bridged hole + inner eye walls)
+    const loopBlank = buildRoughTentacleBlankWorldMesh(holedPieces[0]!, false);
+    expect(loopBlank.triangleCount).toBeGreaterThan(40);
+    expect(estimateMeshVolume(loopBlank)).toBeGreaterThan(20);
+  });
 });
