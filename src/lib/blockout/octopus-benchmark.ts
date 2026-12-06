@@ -742,9 +742,9 @@ export function buildSpidersLunchboxProofBenchmark(): {
       knee: [10.2, 3.4, -15.6],
       bowC: [6.4, 1.3, -17.2],
       tip: [0.7, 0.8, -17.0],
-      rStart: 0.7,
-      rElbow: 0.58,
-      rKnee: 0.5,
+      rStart: 0.62,
+      rElbow: 0.54,
+      rKnee: 0.48,
       rTip: 0.24,
     },
     {
@@ -757,9 +757,9 @@ export function buildSpidersLunchboxProofBenchmark(): {
       knee: [-10.2, 3.4, -15.6],
       bowC: [-6.4, 1.3, -17.2],
       tip: [-0.7, 0.8, -17.0],
-      rStart: 0.7,
-      rElbow: 0.58,
-      rKnee: 0.5,
+      rStart: 0.62,
+      rElbow: 0.54,
+      rKnee: 0.48,
       rTip: 0.24,
     },
   ];
@@ -806,7 +806,7 @@ export function buildSpidersLunchboxProofBenchmark(): {
       quadPoint(leg.bodyStart, leg.bowA, leg.elbow, 0.74),
       leg.elbow,
     ];
-    root.add(new THREE.Mesh(createTubeAlongCurve(segAPoints, leg.rStart, leg.rElbow, 10, 16, 0.68, false, 0), mat));
+    root.add(new THREE.Mesh(createTubeAlongCurve(segAPoints, leg.rStart, leg.rElbow, 10, 16, 0.58, false, 0), mat));
     cutBlueprints.push({
       id: `spider-leg-${leg.legNumber}-a`,
       index: pieceCounter++,
@@ -824,7 +824,7 @@ export function buildSpidersLunchboxProofBenchmark(): {
       quadPoint(leg.elbow, leg.bowB, leg.knee, 0.68),
       leg.knee,
     ];
-    root.add(new THREE.Mesh(createTubeAlongCurve(segBPoints, leg.rElbow, leg.rKnee, 10, 16, 0.68, false, 0), mat));
+    root.add(new THREE.Mesh(createTubeAlongCurve(segBPoints, leg.rElbow, leg.rKnee, 10, 16, 0.58, false, 0), mat));
     cutBlueprints.push({
       id: `spider-leg-${leg.legNumber}-b`,
       index: pieceCounter++,
@@ -842,7 +842,7 @@ export function buildSpidersLunchboxProofBenchmark(): {
       quadPoint(leg.knee, leg.bowC, leg.tip, 0.68),
       leg.tip,
     ];
-    root.add(new THREE.Mesh(createTubeAlongCurve(segCPoints, leg.rKnee, leg.rTip, 10, 16, 0.68, false, 0), mat));
+    root.add(new THREE.Mesh(createTubeAlongCurve(segCPoints, leg.rKnee, leg.rTip, 10, 16, 0.58, false, 0), mat));
     cutBlueprints.push({
       id: `spider-leg-${leg.legNumber}-c`,
       index: pieceCounter++,

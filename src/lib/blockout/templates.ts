@@ -3,6 +3,7 @@ import { jsPDF } from "jspdf";
 import { slabFlatHalfWidthAt, slabThicknessAt } from "@/lib/blockout/offcut-nester";
 import type { DepthReliefGrid } from "@/lib/blockout/stages";
 import type {
+  CoreBlockPlacement,
   DepthStepZone,
   DisassemblySolveResult,
   JointFootprint,
@@ -99,6 +100,8 @@ export function renderOrthographicTemplate(options: {
   footprints?: JointFootprint[];
   depthZones?: DepthStepZone[];
   depthReliefGrid?: DepthReliefGrid | null;
+  coreBlocks?: CoreBlockPlacement[];
+  coreBuckCutHeightsIn?: number[];
   pxPerInch?: number;
   oculusMode?: boolean;
   title?: string;
@@ -111,6 +114,8 @@ export function renderOrthographicTemplate(options: {
     footprints = [],
     depthZones = [],
     depthReliefGrid = null,
+    coreBlocks = [],
+    coreBuckCutHeightsIn = [],
     pxPerInch = 24,
     oculusMode = false,
   } = options;
@@ -446,6 +451,50 @@ export function renderOrthographicTemplate(options: {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(`#${fp.pieceIndex}`, cx, cy);
+    ctx.restore();
+  }
+
+  // Stacked multi-core bucking-cut lines & independent re-orientation block callouts!
+  if (view !== "top" && coreBuckCutHeightsIn.length > 0) {
+    ctx.save();
+    for (const buckY of coreBuckCutHeightsIn) {
+      const yPx = toY(buckY);
+      ctx.strokeStyle = oculusMode ? "#ff9f1c" : "#ea580c";
+      ctx.lineWidth = Math.max(2.4, pxPerInch * 0.12);
+      ctx.setLineDash([pxPerInch * 0.45, pxPerInch * 0.25]);
+      ctx.beginPath();
+      ctx.moveTo(toX(minU + 0.6), yPx);
+      ctx.lineTo(toX(maxU - 0.6), yPx);
+      ctx.stroke();
+
+      const lbl = `BUCKING CUT · Y = ${buckY.toFixed(1)}" (SEPARATE CORE BLOCKS)`;
+      ctx.setLineDash([]);
+      const fontPx = Math.max(10, Math.round(pxPerInch * 0.44));
+      ctx.font = `900 ${fontPx}px ui-monospace, monospace`;
+      const pillW = Math.min(canvas.width - 24, lbl.length * fontPx * 0.64 + 14);
+      const pillH = Math.max(18, pxPerInch * 0.78);
+      const pillX = Math.max(10, toX(0) - pillW / 2);
+      ctx.fillStyle = oculusMode ? "#ea580c" : "#fff7ed";
+      ctx.strokeStyle = "#ea580c";
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(pillX, yPx - pillH / 2, pillW, pillH);
+      ctx.strokeRect(pillX, yPx - pillH / 2, pillW, pillH);
+      ctx.fillStyle = oculusMode ? "#ffffff" : "#9a3412";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(lbl, pillX + pillW / 2, yPx);
+    }
+
+    for (const blk of coreBlocks) {
+      const midY = (blk.packedBoundsIn.minY + blk.packedBoundsIn.maxY) * 0.5;
+      const lbl = `BLOCK #${blk.index} · ${blk.packedBoundsIn.height.toFixed(1)}"H${blk.packedRotationXDeg === 90 ? " (90°)" : ""}`;
+      const fontPx = Math.max(9, Math.round(pxPerInch * 0.4));
+      ctx.font = `900 ${fontPx}px ui-monospace, monospace`;
+      ctx.fillStyle = oculusMode ? "#ffd400" : "#16130f";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(lbl, toX(minU + 0.8), toY(midY));
+    }
     ctx.restore();
   }
 

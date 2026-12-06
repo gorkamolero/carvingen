@@ -257,6 +257,7 @@ export function BlockoutStudioModal({
                     depthReliefGrid={studio.depthReliefGrid}
                     explodeFactor={studio.explodeFactor}
                     activeSliceHeightIn={studio.activeSliceHeight}
+                    showInLogPackedLayout={studio.showInLogPackedLayout}
                     showLogGhost={studio.showLogGhost}
                     showCutPlanes={studio.showCutPlanes}
                     showSliceRing={studio.showSliceRing}
@@ -264,6 +265,38 @@ export function BlockoutStudioModal({
                     onShowCutPlanesChange={studio.setShowCutPlanes}
                     onShowSliceRingChange={studio.setShowSliceRing}
                     onExplodeChange={studio.setExplodeFactor}
+                    statusSlot={
+                      studio.hasStackedCoreBlocks ? (
+                        <div className="flex items-center bg-[#141311]/85 backdrop-blur-sm">
+                          <button
+                            type="button"
+                            data-testid="layout-in-log"
+                            onClick={() => studio.setCoreLayoutMode("in-log")}
+                            className={clsx(
+                              "h-9 px-3 text-[12.5px] font-bold",
+                              studio.showInLogPackedLayout
+                                ? "bg-[#ff9f1c] text-[#16130f]"
+                                : "text-white/70 hover:text-white",
+                            )}
+                          >
+                            Log Cut Layout ({studio.disassemblySolve?.disassembly.coreBlocks?.length ?? 2} stacked)
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="layout-assembled"
+                            onClick={() => studio.setCoreLayoutMode("assembled")}
+                            className={clsx(
+                              "h-9 px-3 text-[12.5px] font-bold",
+                              !studio.showInLogPackedLayout
+                                ? "bg-white text-[#16130f]"
+                                : "text-white/70 hover:text-white",
+                            )}
+                          >
+                            Assembled Sculpture
+                          </button>
+                        </div>
+                      ) : undefined
+                    }
                   />
                 </div>
 

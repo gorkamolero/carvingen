@@ -68,6 +68,7 @@ export function useBlockoutStudio({
   const [activeOrthoView, setActiveOrthoView] = useState<OrthoView>("side");
   const [showDepthZonesOnOrtho, setShowDepthZonesOnOrtho] = useState(true);
   const [oculusMode, setOculusMode] = useState(false);
+  const [coreLayoutMode, setCoreLayoutMode] = useState<"auto" | "in-log" | "assembled">("auto");
   const [activeSlabId, setActiveSlabId] = useState<string | null>(null);
   const [loadedMeshes, setLoadedMeshes] = useState<Record<string, NormalizedMesh>>({});
   const [failedAssetIds, setFailedAssetIds] = useState<Record<string, boolean>>({});
@@ -265,10 +266,18 @@ export function useBlockoutStudio({
   ]);
 
   const activeAnalysis = disassemblySolve ? disassemblySolve.coreAnalysis : singleResult.analysis;
-  const activeCoreMesh = disassemblySolve ? disassemblySolve.disassembly.coreMesh : singleResult.meshInInches;
+  const hasStackedCoreBlocks = (disassemblySolve?.disassembly.coreBlocks?.length ?? 0) >= 2;
+  const assembledCoreMesh = disassemblySolve ? disassemblySolve.disassembly.coreMesh : singleResult.meshInInches;
+  const cutLayoutCoreMesh = disassemblySolve?.disassembly.packedCoreMesh ?? assembledCoreMesh;
+  const activeCoreMesh = cutLayoutCoreMesh;
   const activeLog = data.mode === "multi-log" ? data.logs[0] ?? data.primaryLog : data.primaryLog;
 
   const activeStage = Math.max(1, Math.min(7, data.activeStage ?? 3)) as CarvingStageNumber;
+  // In Steps 1-4 (Template, Profile, Set Depth, Eight-Side) default to In-Log Stacked Cut Layout so the carver
+  // sees the maximized core blocks stacked to fill ~98% of the log; Steps 5-7 default to Re-Oriented Assembled Sculpture!
+  const showInLogPackedLayout = hasStackedCoreBlocks
+    ? coreLayoutMode === "in-log" || (coreLayoutMode === "auto" && activeStage <= 4)
+    : false;
 
   const depthZones = useMemo(() => {
     const halfW =
@@ -345,17 +354,19 @@ export function useBlockoutStudio({
   const orthoSheet = useMemo(() => {
     if (!isClient || tab !== "templates") return null;
     return renderOrthographicTemplate({
-      meshInInches: activeCoreMesh,
+      meshInInches: cutLayoutCoreMesh,
       view: activeOrthoView,
       log: activeLog,
       analysis: activeAnalysis,
-      footprints: disassemblySolve?.disassembly.footprints ?? [],
+      footprints: hasStackedCoreBlocks ? [] : (disassemblySolve?.disassembly.footprints ?? []),
       depthZones: showDepthZonesOnOrtho ? depthZones : [],
       depthReliefGrid: showDepthZonesOnOrtho ? depthReliefGrid : null,
+      coreBlocks: disassemblySolve?.disassembly.coreBlocks ?? [],
+      coreBuckCutHeightsIn: disassemblySolve?.disassembly.coreBuckCutHeightsIn ?? [],
       pxPerInch: 18,
       oculusMode,
     });
-  }, [isClient, tab, activeCoreMesh, activeOrthoView, activeLog, activeAnalysis, disassemblySolve, showDepthZonesOnOrtho, depthZones, depthReliefGrid, oculusMode]);
+  }, [isClient, tab, cutLayoutCoreMesh, hasStackedCoreBlocks, activeOrthoView, activeLog, activeAnalysis, disassemblySolve, showDepthZonesOnOrtho, depthZones, depthReliefGrid, oculusMode]);
 
   const slabSheet = useMemo(() => {
     if (!isClient || tab !== "templates" || !selectedSlab || !disassemblySolve) return null;
@@ -375,13 +386,15 @@ export function useBlockoutStudio({
       for (const view of ["front", "side"] as OrthoView[]) {
         sheets.push(
           renderOrthographicTemplate({
-            meshInInches: activeCoreMesh,
+            meshInInches: cutLayoutCoreMesh,
             view,
             log: activeLog,
             analysis: activeAnalysis,
-            footprints: disassemblySolve?.disassembly.footprints ?? [],
+            footprints: hasStackedCoreBlocks ? [] : (disassemblySolve?.disassembly.footprints ?? []),
             depthZones,
             depthReliefGrid,
+            coreBlocks: disassemblySolve?.disassembly.coreBlocks ?? [],
+            coreBuckCutHeightsIn: disassemblySolve?.disassembly.coreBuckCutHeightsIn ?? [],
             pxPerInch,
             oculusMode: false,
           }),
@@ -649,13 +662,15 @@ export function useBlockoutStudio({
     }
     if (kind === "ortho") {
       const hiRes = renderOrthographicTemplate({
-        meshInInches: activeCoreMesh,
+        meshInInches: cutLayoutCoreMesh,
         view: activeOrthoView,
         log: activeLog,
         analysis: activeAnalysis,
-        footprints: disassemblySolve?.disassembly.footprints ?? [],
+        footprints: hasStackedCoreBlocks ? [] : (disassemblySolve?.disassembly.footprints ?? []),
         depthZones: showDepthZonesOnOrtho ? depthZones : [],
         depthReliefGrid: showDepthZonesOnOrtho ? depthReliefGrid : null,
+        coreBlocks: disassemblySolve?.disassembly.coreBlocks ?? [],
+        coreBuckCutHeightsIn: disassemblySolve?.disassembly.coreBuckCutHeightsIn ?? [],
         pxPerInch: 40,
         oculusMode: true,
       });
@@ -762,6 +777,10 @@ export function useBlockoutStudio({
     disassemblySolve,
     activeAnalysis,
     activeCoreMesh,
+    hasStackedCoreBlocks,
+    coreLayoutMode,
+    setCoreLayoutMode,
+    showInLogPackedLayout,
     activeLog,
     activeStage,
     depthZones,

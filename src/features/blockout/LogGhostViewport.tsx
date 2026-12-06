@@ -83,6 +83,7 @@ export function LogGhostViewport({
   depthReliefGrid,
   explodeFactor,
   activeSliceHeightIn,
+  showInLogPackedLayout = false,
   showLogGhost = true,
   showCutPlanes = true,
   showOverhangs = true,
@@ -103,6 +104,8 @@ export function LogGhostViewport({
   depthReliefGrid: DepthReliefGrid;
   explodeFactor: number;
   activeSliceHeightIn: number | null;
+  /** When true on multi-core builds, shows stacked core blocks inside the log with bucking-cut plane instead of final assembled pose. */
+  showInLogPackedLayout?: boolean;
   showLogGhost?: boolean;
   showCutPlanes?: boolean;
   showOverhangs?: boolean;
@@ -321,12 +324,16 @@ export function LogGhostViewport({
     }
 
     const activeAnalysis = isDisassemblyView && disassemblySolve ? disassemblySolve.coreAnalysis : singleAnalysis;
-    const activeCoreMesh = isDisassemblyView && disassemblySolve ? disassemblySolve.disassembly.coreMesh : singleMeshInInches;
+    const hasStackedCore = (disassemblySolve?.disassembly.coreBlocks?.length ?? 0) >= 2;
+    const usePackedCore = isDisassemblyView && hasStackedCore && showInLogPackedLayout;
+    const activeCoreMesh = isDisassemblyView && disassemblySolve
+      ? (usePackedCore ? (disassemblySolve.disassembly.packedCoreMesh ?? disassemblySolve.disassembly.coreMesh) : disassemblySolve.disassembly.coreMesh)
+      : singleMeshInInches;
     const firstAxis = activeAnalysis.firstCut.axis;
     const firstHalfSpan = activeAnalysis.firstCut.positiveOffsetIn;
 
-    // 1) Translucent Tapered Log Cylinder Ghost
-    if (showLogGhost) {
+    // 1) Translucent Tapered Log Cylinder Ghost (auto-hidden in Assembled multi-core view unless toggled on explicitly? Keep dim when assembled!)
+    if (showLogGhost && (!hasStackedCore || usePackedCore || activeStage <= 4)) {
       const rTop = log.topDiameterIn / 2;
       const rBase = log.baseDiameterIn / 2;
       const logGeom = new THREE.CylinderGeometry(rTop, rBase, log.heightIn, 36, 1, false);
@@ -386,10 +393,30 @@ export function LogGhostViewport({
 
       addCutPair(firstAxis, firstHalfSpan, 0xff5a1f, activeStage === 1 ? 0.24 : 0.14);
       addCutPair(activeAnalysis.secondCut.axis, activeAnalysis.secondCut.positiveOffsetIn, 0x38bdf8, 0.08);
+
+      // Horizontal Chainsaw Bucking-Cut Planes separating stacked independent core blocks inside the center slab!
+      const buckHeights = usePackedCore ? (disassemblySolve?.disassembly.coreBuckCutHeightsIn ?? []) : [];
+      for (const buckY of buckHeights) {
+        const buckSpan = Math.max(log.baseDiameterIn, log.topDiameterIn) * 1.08;
+        const buckGeom = new THREE.PlaneGeometry(buckSpan, buckSpan);
+        const buckMat = new THREE.MeshBasicMaterial({
+          color: 0xff9f1c,
+          transparent: true,
+          opacity: 0.26,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const buckPlane = new THREE.Mesh(buckGeom, buckMat);
+        buckPlane.rotation.x = Math.PI / 2;
+        buckPlane.position.y = buckY;
+        group.add(buckPlane);
+      }
     }
 
     // 3) CORE GEOMETRY TRANSFORMED BY ACTIVE STAGE (Steps 1 -> 7!)
-    if (activeStage === 1) {
+    //    When viewing Re-Oriented Assembled Sculpture on a multi-core build, always render the assembled core blocks!
+    const renderAssembledCore = hasStackedCore && !usePackedCore;
+    if (activeStage === 1 && !renderAssembledCore) {
       // STEP 1: TEMPLATE — Flat-sided Center Core Slab + Separated Categorized Curved-Bark Offcut Slabs (A/B/C/D)!
       const centerSlab = buildCenterLogSlabMesh(log, firstAxis, firstHalfSpan);
       addFacetedWoodMesh(group, centerSlab, 0xdcb98a, { edgeColor: 0x1a140d, edgeThresholdDeg: 22, opacity: 0.88 });
@@ -414,19 +441,19 @@ export function LogGhostViewport({
               : 0x38bdf8;
         addFacetedWoodMesh(group, slabMesh, slabColor, { edgeColor: 0x0a0a0a, edgeThresholdDeg: 20, opacity: 0.82 });
       }
-    } else if (activeStage === 2) {
+    } else if (activeStage === 2 && !renderAssembledCore) {
       // STEP 2: PROFILE — True 2D Extruded Side-Profile Block (exact IMG_7071 silhouette, 100% flat parallel sides!)
       const profileMesh = buildReliefGridMesh(depthReliefGrid, "profile");
       addFacetedWoodMesh(group, profileMesh, 0xe4c496, { edgeColor: 0x1a140d, edgeThresholdDeg: 22 });
-    } else if (activeStage === 3) {
+    } else if (activeStage === 3 && !renderAssembledCore) {
       // STEP 3: SET DEPTH — True 3D Stepped-Depth Square Block-Out (IMG_7075 / IMG_7079: pushed-in pockets + proud square bosses!)
       const steppedMesh = buildSteppedDepthBlockoutMesh(depthReliefGrid);
       addFacetedWoodMesh(group, steppedMesh, 0xe8c796, { edgeColor: 0x0a0a0a, edgeThresholdDeg: 18 });
-    } else if (activeStage === 4) {
+    } else if (activeStage === 4 && !renderAssembledCore) {
       // STEP 4: EIGHT-SIDE — 45° Corner Knocks on the depth-set blockout -> Octagonal Faceted Block-Out!
       const octMesh = buildEightSidedFromReliefGrid(depthReliefGrid);
       addFacetedWoodMesh(group, octMesh, 0xe6c494, { edgeColor: 0x1f160c, edgeThresholdDeg: 16 });
-    } else if (activeStage === 5) {
+    } else if (activeStage === 5 && !renderAssembledCore) {
       // STEP 5: ROUNDING — Smoothly rounded intermediate form before fine surface detail!
       const roundedMesh = buildRoughRoundedFromReliefGrid(depthReliefGrid);
       const geom = buildBufferGeometryFromTriangleMesh(roundedMesh);
@@ -438,7 +465,7 @@ export function LogGhostViewport({
       });
       group.add(new THREE.Mesh(geom, mat));
     } else {
-      // STEPS 6 (Detail) & 7 (Finish) — Full detailed sculpted Core!
+      // STEPS 6 (Detail) & 7 (Finish), OR Re-Oriented Assembled multi-core view!
       const coreGeom = buildBufferGeometryFromTriangleMesh(activeCoreMesh);
       const coreMat = new THREE.MeshStandardMaterial({
         color: activeStage === 7 ? 0xd9a86c : 0xe6c79c,
@@ -449,8 +476,8 @@ export function LogGhostViewport({
       group.add(new THREE.Mesh(coreGeom, coreMat));
     }
 
-    // 4) DETACHED APPENDAGES (Rough Square-Cut Offcut Blanks in Steps 2-4; Rounded/Detailed in Steps 5-7!)
-    if (isDisassemblyView && disassemblySolve && activeStage >= 2) {
+    // 4) DETACHED APPENDAGES (shown in Assembled view; in In-Log Stacked Cut Layout, appendages live on the 2" slabs!)
+    if (isDisassemblyView && disassemblySolve && !usePackedCore && (activeStage >= 2 || renderAssembledCore)) {
       const effectiveExplode = activeStage === 7 ? 0 : explodeFactor;
       const explodeDist = effectiveExplode * Math.max(log.baseDiameterIn * 0.85, 14);
 
@@ -543,6 +570,7 @@ export function LogGhostViewport({
     depthReliefGrid,
     explodeFactor,
     activeSliceHeightIn,
+    showInLogPackedLayout,
     showLogGhost,
     showCutPlanes,
     showOverhangs,

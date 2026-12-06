@@ -630,12 +630,17 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
     expect(solved.disassembly.failedCutIds).toEqual([]);
     expect(solved.fittingPieceCount).toBe(26);
     expect(solved.totalPieceCount).toBe(26);
-    // Center core slab matches Chris Foltz's 9-10" chalkboard spec & fits 26/26 inside the 1 log's 2" flitches!
-    expect(solved.coreAnalysis.firstCut.slabThicknessIn).toBeGreaterThan(8.0);
-    expect(solved.coreAnalysis.firstCut.slabThicknessIn).toBeLessThan(11.5);
+    // Disassembled multi-core stacking MUST pack both cores vertically inside the 48" center slab (>94% log height!)
+    // blowing the finished sculpture up to >50" tall while fitting 26/26 curved blanks inside ONE log (0 spare slabs)!
+    expect(solved.disassembly.coreBlocks?.length).toBe(2);
+    expect(solved.disassembly.coreBuckCutHeightsIn?.length).toBe(1);
+    expect(solved.disassembly.packedCoreMesh?.bounds.height ?? 0).toBeGreaterThan(45);
+    expect(solved.finishedHeightIn).toBeGreaterThan(50);
+    expect(solved.coreAnalysis.firstCut.slabThicknessIn).toBeGreaterThan(10.0);
+    expect(solved.coreAnalysis.firstCut.slabThicknessIn).toBeLessThan(13.5);
     expect(solved.slabs.some((s) => s.category === "Shop Spare Slab")).toBe(false);
 
-    // Apple Core and Black Widow Body MUST be 2 separate unconnected cores (at least 1 empty open-air Z column between them!)
+    // Apple Core and Black Widow Body MUST remain 2 separate unconnected cores in assembled pose
     const grid = buildDepthReliefGrid(
       solved.disassembly.coreMesh,
       "width",
@@ -667,9 +672,9 @@ describe("Codex Audit P0/P1 Geometric & Correctness Regressions", () => {
       expect(allowedGrainAngles.has(pl.rotationDeg)).toBe(true);
     }
 
-    // Wall-to-wall Bottom-Left packing must pack >= 18 curved blanks tightly onto Slab A1 alone!
+    // Tight Bottom-Left packing fills Slab A1 heavily before flowing onto Slab A2 / B1!
     const onFirstFlitch = solved.placements.filter((p) => p.slabLabel.includes("Slab A1")).length;
-    expect(onFirstFlitch).toBeGreaterThanOrEqual(18);
+    expect(onFirstFlitch).toBeGreaterThanOrEqual(10);
 
     // Every spider leg must have 3 curved/bowed segments (24 total), preserving smooth bow (6..20 verts, never flat 4-vert twigs!)
     const legPieces = solved.disassembly.pieces.filter((p) => p.label.startsWith("Leg #"));

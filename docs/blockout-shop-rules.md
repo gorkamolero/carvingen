@@ -11,9 +11,10 @@ Canonical chainsaw-carving workflow rules established by Hank Scheel & Chris Fol
    - Zero rounding or surface texture before Steps 1–3 are complete; never add wood back between stages.
    - Limb templates and Steps 2–3 must show **definite, smooth, flat-sided curved/bowed block-out blanks** (capturing each limb's true bow with clean saw-cuttable lines — never jagged pixel stair-steps or fake surface detail).
 
-2. **Maximize Sculpture Size to Use the Entire Log**
-   - Always maximize the core block(s) to use as much of the main log's height and diameter as possible (`scaleStrategy: "fill-log"`).
-   - Never shrink the main carving just because extra limbs overflow the primary offcuts — harvest the main log's offcuts first, then pull extra shop slabs from the yard for any remaining pieces.
+2. **Disassemble & Re-Orient Independently to Maximize the Entire Log**
+   - Every separate body and appendage will be carved independently, then **re-oriented, screwed, and glued back together** on the base — so **in-log orientation is completely independent of final assembled display pose**.
+   - Never freeze multi-body scenes (like Apple Core + Black Widow Body) side-by-side inside the log if stacking/rotating them vertically inside the center slab uses ~95–98% of the log's full height and diameter!
+   - Always maximize the carving scale to use as much of the main log as possible (`scaleStrategy: "fill-log"`), harvesting the main log's side slabs first and pulling extra yard slabs only if limbs overflow.
 
 3. **Center Slab vs. Gang-Sliced 2" Side Slabs**
    - **Middle of the log (`~9–10"` center slab):** Produces the big core block(s). Multi-body scenes (like Spiders Lunchbox's upright Apple Core + low horizontal Black Widow Body) are carved as **separate unconnected core pieces** mounted onto a separate live-edge base slab.

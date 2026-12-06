@@ -223,8 +223,40 @@ export type DetachedPiece = {
   worldCenterIn: Vec3;
 };
 
+export type CoreBlockPlacement = {
+  index: number;
+  label: string;
+  /** Center of this core block in the final assembled sculpture (inches). */
+  assembledCenterIn: Vec3;
+  /** Center of this core block when packed/stacked inside the log's center slab (inches). */
+  packedCenterIn: Vec3;
+  /** Rotation around X (in the side-profile Y-Z plane) applied inside the center slab to maximize yield. */
+  packedRotationXDeg: 0 | 90;
+  /** Bounds of this block as packed inside the center slab (inches). */
+  packedBoundsIn: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+    width: number;
+    height: number;
+    depth: number;
+  };
+};
+
 export type DisassemblyResult = {
   coreMesh: TriangleMesh;
+  /**
+   * When the core consists of 2+ separate unconnected bodies (e.g. Apple Core + Black Widow Body),
+   * `packedCoreMesh` stacks & independently rotates each core block inside the log's center slab
+   * to maximize sculpture scale and use the full log height before re-orienting onto the base at assembly!
+   */
+  packedCoreMesh?: TriangleMesh;
+  coreBlocks?: CoreBlockPlacement[];
+  /** Horizontal chainsaw bucking-cut heights (Y inches from base) separating stacked core blocks. */
+  coreBuckCutHeightsIn?: number[];
   pieces: DetachedPiece[];
   footprints: JointFootprint[];
   assembledBoundsIn: TriangleMesh["bounds"];

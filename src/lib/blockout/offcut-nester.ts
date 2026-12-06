@@ -1,12 +1,15 @@
 import { disassembleMeshByCutPlanes } from "@/lib/blockout/disassembly";
 import {
   analyzeSingleLogBlockout,
+  createTriangleMesh,
   estimateMeshVolume,
+  logRadiusAtHeight,
   logVolumeCuIn,
   transformMeshToInches,
   translateTriangleMesh,
 } from "@/lib/blockout/mesh-math";
 import type {
+  CoreBlockPlacement,
   CutPlaneSpec,
   DetachedPiece,
   DisassemblySolveResult,
@@ -747,9 +750,293 @@ export function nestPiecesOntoSlabs(
 }
 
 /**
+ * Detects separate, unconnected major core bodies (e.g. Apple Core + Black Widow Body) and packs them
+ * vertically inside the primary log's center slab — independently rotating each block (0° or 90° pitch)
+ * so the carving maximizes log utilization instead of wasting height by freezing multi-body scenes in their
+ * final side-by-side display pose!
+ */
+export function packDisconnectedCoreBlocks(
+  coreMesh: TriangleMesh,
+  kerfIn: number,
+  log: LogSpec,
+): {
+  packedCoreMesh: TriangleMesh;
+  coreBlocks: CoreBlockPlacement[];
+  coreBuckCutHeightsIn: number[];
+} {
+  const triCount = coreMesh.triangleCount;
+  if (triCount < 6) {
+    return { packedCoreMesh: coreMesh, coreBlocks: [], coreBuckCutHeightsIn: [] };
+  }
+
+  const pos = coreMesh.positions;
+  const scaleRef = Math.max(coreMesh.bounds.width, coreMesh.bounds.height, coreMesh.bounds.depth, 1e-4);
+  const weldInv = 400 / scaleRef; // scale-invariant 0.25% vertex weld (works identically at unit scale AND inch scale!)
+  const vertKey = (x: number, y: number, z: number) =>
+    `${Math.round(x * weldInv)},${Math.round(y * weldInv)},${Math.round(z * weldInv)}`;
+
+  // 1) Connected-components BFS over core triangles via shared vertices
+  const vertToTris = new Map<string, number[]>();
+  for (let t = 0; t < triCount; t++) {
+    const o = t * 9;
+    for (let k = 0; k < 3; k++) {
+      const key = vertKey(pos[o + k * 3]!, pos[o + k * 3 + 1]!, pos[o + k * 3 + 2]!);
+      let list = vertToTris.get(key);
+      if (!list) {
+        list = [];
+        vertToTris.set(key, list);
+      }
+      list.push(t);
+    }
+  }
+
+  const visited = new Uint8Array(triCount);
+  type RawComp = {
+    triIndices: number[];
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+    boxVol: number;
+  };
+  const rawComps: RawComp[] = [];
+
+  for (let t = 0; t < triCount; t++) {
+    if (visited[t]) continue;
+    visited[t] = 1;
+    const queue = [t];
+    let head = 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+
+    while (head < queue.length) {
+      const cur = queue[head++]!;
+      const o = cur * 9;
+      for (let k = 0; k < 3; k++) {
+        const x = pos[o + k * 3]!;
+        const y = pos[o + k * 3 + 1]!;
+        const z = pos[o + k * 3 + 2]!;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+        const adj = vertToTris.get(vertKey(x, y, z));
+        if (adj) {
+          for (const nt of adj) {
+            if (!visited[nt]) {
+              visited[nt] = 1;
+              queue.push(nt);
+            }
+          }
+        }
+      }
+    }
+
+    const boxVol = Math.max(0.01, (maxX - minX) * (maxY - minY) * (maxZ - minZ));
+    rawComps.push({ triIndices: queue, minX, maxX, minY, maxY, minZ, maxZ, boxVol });
+  }
+
+  if (rawComps.length <= 1) {
+    return { packedCoreMesh: coreMesh, coreBlocks: [], coreBuckCutHeightsIn: [] };
+  }
+
+  // 2) Merge overlapping / near-touching sub-parts (e.g. spider waist/abdomen/head/hourglass or apple worm/snail)
+  //    into distinct physically separated core bodies!
+  const boxGap = (a: RawComp, b: RawComp) => {
+    const gx = Math.max(0, a.minX - b.maxX, b.minX - a.maxX);
+    const gy = Math.max(0, a.minY - b.maxY, b.minY - a.maxY);
+    const gz = Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ);
+    return Math.hypot(gx, gy, gz);
+  };
+  const mergeGapIn = scaleRef * 0.032; // scale-invariant ~0.7" at 22" scale (~0.017 at unit scale)
+
+  const clusters: RawComp[] = [];
+  rawComps.sort((a, b) => b.boxVol - a.boxVol);
+  for (const comp of rawComps) {
+    clusters.push({ ...comp, triIndices: [...comp.triIndices] });
+  }
+
+  let mergedAny = true;
+  while (mergedAny) {
+    mergedAny = false;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const a = clusters[i]!;
+        const b = clusters[j]!;
+        if (boxGap(a, b) <= mergeGapIn) {
+          for (const ti of b.triIndices) a.triIndices.push(ti);
+          a.minX = Math.min(a.minX, b.minX);
+          a.maxX = Math.max(a.maxX, b.maxX);
+          a.minY = Math.min(a.minY, b.minY);
+          a.maxY = Math.max(a.maxY, b.maxY);
+          a.minZ = Math.min(a.minZ, b.minZ);
+          a.maxZ = Math.max(a.maxZ, b.maxZ);
+          a.boxVol = Math.max(0.01, (a.maxX - a.minX) * (a.maxY - a.minY) * (a.maxZ - a.minZ));
+          clusters.splice(j, 1);
+          mergedAny = true;
+          break;
+        }
+      }
+      if (mergedAny) break;
+    }
+  }
+
+  // Also absorb any tiny floating detail (< 8% of largest body volume) into its nearest major body
+  clusters.sort((a, b) => b.boxVol - a.boxVol);
+  const maxVol = clusters[0]!.boxVol;
+  const majors = clusters.filter((c, idx) => idx === 0 || c.boxVol >= maxVol * 0.08);
+  const minors = clusters.filter((c, idx) => idx > 0 && c.boxVol < maxVol * 0.08);
+  for (const minor of minors) {
+    let bestMajor = majors[0]!;
+    let bestDist = Infinity;
+    for (const maj of majors) {
+      const d = boxGap(minor, maj);
+      if (d < bestDist) {
+        bestDist = d;
+        bestMajor = maj;
+      }
+    }
+    for (const ti of minor.triIndices) bestMajor.triIndices.push(ti);
+    bestMajor.minX = Math.min(bestMajor.minX, minor.minX);
+    bestMajor.maxX = Math.max(bestMajor.maxX, minor.maxX);
+    bestMajor.minY = Math.min(bestMajor.minY, minor.minY);
+    bestMajor.maxY = Math.max(bestMajor.maxY, minor.maxY);
+    bestMajor.minZ = Math.min(bestMajor.minZ, minor.minZ);
+    bestMajor.maxZ = Math.max(bestMajor.maxZ, minor.maxZ);
+    bestMajor.boxVol = Math.max(
+      0.01,
+      (bestMajor.maxX - bestMajor.minX) * (bestMajor.maxY - bestMajor.minY) * (bestMajor.maxZ - bestMajor.minZ),
+    );
+  }
+
+  if (majors.length < 2) {
+    return { packedCoreMesh: coreMesh, coreBlocks: [], coreBuckCutHeightsIn: [] };
+  }
+
+  // Sort biggest footprint/volume first so the widest block sits at the wider base of the tapered log!
+  majors.sort((a, b) => b.boxVol - a.boxVol);
+  const buckGap = scaleRef > 4 ? Math.max(0.5, kerfIn + 0.35) : Math.max(kerfIn * 1.8, scaleRef * 0.02);
+
+  // 3) Choose optimal 0° / 90° X-pitch orientation for each major block (up to 4 blocks -> <= 16 combos)
+  const blockCount = majors.length;
+  const comboLimit = Math.min(blockCount, 4);
+  let bestRots: (0 | 90)[] = new Array(blockCount).fill(0);
+  let bestBottleneck = Infinity;
+
+  const evalCombo = (rots: (0 | 90)[]) => {
+    let cursorY = 0;
+    let worstRadiusRatio = 0;
+    for (let i = 0; i < blockCount; i++) {
+      const m = majors[i]!;
+      const rot = rots[i] ?? 0;
+      const w = m.maxX - m.minX;
+      const h = rot === 90 ? m.maxZ - m.minZ : m.maxY - m.minY;
+      const d = rot === 90 ? m.maxY - m.minY : m.maxZ - m.minZ;
+      const yTop = cursorY + h;
+      const availR = Math.max(1, logRadiusAtHeight(log, Math.min(log.heightIn, yTop)));
+      const reqR = Math.hypot(w * 0.5, d * 0.5);
+      worstRadiusRatio = Math.max(worstRadiusRatio, reqR / availR);
+      cursorY = yTop + (i + 1 < blockCount ? buckGap : 0);
+    }
+    const heightRatio = cursorY / Math.max(1, log.heightIn);
+    const bottleneck = Math.max(heightRatio, worstRadiusRatio);
+    // Slight preference for 0° upright when bottleneck is identical
+    const rotTie = rots.reduce<number>((acc, r) => acc + (r === 90 ? 0.002 : 0), 0);
+    return bottleneck + rotTie;
+  };
+
+  for (let mask = 0; mask < (1 << comboLimit); mask++) {
+    const rots: (0 | 90)[] = new Array(blockCount).fill(0);
+    for (let i = 0; i < comboLimit; i++) {
+      rots[i] = ((mask >> i) & 1) === 1 ? 90 : 0;
+    }
+    const score = evalCombo(rots);
+    if (score < bestBottleneck) {
+      bestBottleneck = score;
+      bestRots = rots;
+    }
+  }
+
+  // 4) Build the stacked `packedCoreMesh` centered at (X = 0, Z = 0) along Y = 0..totalH!
+  const packedPositions = new Float32Array(triCount * 9);
+  const coreBlocks: CoreBlockPlacement[] = [];
+  const coreBuckCutHeightsIn: number[] = [];
+  let writeCursor = 0;
+  let cursorY = 0;
+
+  for (let i = 0; i < blockCount; i++) {
+    const m = majors[i]!;
+    const rot = bestRots[i] ?? 0;
+    const cx = (m.minX + m.maxX) / 2;
+    const cy = (m.minY + m.maxY) / 2;
+    const cz = (m.minZ + m.maxZ) / 2;
+
+    // First transform into centered local coordinates to find exact minY after rotation
+    const h = rot === 90 ? m.maxZ - m.minZ : m.maxY - m.minY;
+    const targetCenterY = cursorY + h / 2;
+
+    let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity;
+    for (const ti of m.triIndices) {
+      const srcOff = ti * 9;
+      for (let k = 0; k < 3; k++) {
+        const lx = pos[srcOff + k * 3]! - cx;
+        const ly = pos[srcOff + k * 3 + 1]! - cy;
+        const lz = pos[srcOff + k * 3 + 2]! - cz;
+        const rx = lx;
+        const ry = (rot === 90 ? -lz : ly) + targetCenterY;
+        const rz = rot === 90 ? ly : lz;
+        packedPositions[writeCursor++] = rx;
+        packedPositions[writeCursor++] = ry;
+        packedPositions[writeCursor++] = rz;
+        if (rx < pMinX) pMinX = rx;
+        if (rx > pMaxX) pMaxX = rx;
+        if (ry < pMinY) pMinY = ry;
+        if (ry > pMaxY) pMaxY = ry;
+        if (rz < pMinZ) pMinZ = rz;
+        if (rz > pMaxZ) pMaxZ = rz;
+      }
+    }
+
+    coreBlocks.push({
+      index: i + 1,
+      label: `Core Block #${i + 1}`,
+      assembledCenterIn: [cx, cy, cz],
+      packedCenterIn: [0, targetCenterY, 0],
+      packedRotationXDeg: rot,
+      packedBoundsIn: {
+        minX: pMinX,
+        maxX: pMaxX,
+        minY: pMinY,
+        maxY: pMaxY,
+        minZ: pMinZ,
+        maxZ: pMaxZ,
+        width: pMaxX - pMinX,
+        height: pMaxY - pMinY,
+        depth: pMaxZ - pMinZ,
+      },
+    });
+
+    if (i + 1 < blockCount) {
+      coreBuckCutHeightsIn.push(pMaxY + buckGap * 0.5);
+    }
+    cursorY = pMaxY + buckGap;
+  }
+
+  return {
+    packedCoreMesh: createTriangleMesh(packedPositions),
+    coreBlocks,
+    coreBuckCutHeightsIn,
+  };
+}
+
+/**
  * Evaluates a specific sculpture scale (inches per normalized unit) for Disassembly + Offcut Slab Nesting:
  *  1) Splits the full sculpture at `scaleInPerUnit` into Core + N detached appendages.
- *  2) Verifies whether the Core fits inside the primary log's center slab.
+ *  2) If the Core contains 2+ separate unconnected bodies, stacks & independently orients them inside the
+ *     primary log's center slab so the carving maximizes log height and diameter instead of wasting space!
  *  3) Builds exact curved-bark offcut slabs (from primary log + optional extra shop logs).
  *  4) Runs the 2.5D curved-bark offcut nesting solver across all detached appendages.
  */
@@ -820,9 +1107,19 @@ export function evaluateDisassemblyAtScale(
       outlineWorldIn: piece.footprint.outlineWorldIn.map(shiftPt),
     },
   }));
+  const packedCore = packDisconnectedCoreBlocks(shiftedCoreMesh, options.kerfIn, options.primaryLog);
+  const analysisCoreMesh = packedCore.coreBlocks.length >= 2 ? packedCore.packedCoreMesh : shiftedCoreMesh;
+
   const disassembly = {
     ...rawDisassembly,
     coreMesh: shiftedCoreMesh,
+    ...(packedCore.coreBlocks.length >= 2
+      ? {
+          packedCoreMesh: packedCore.packedCoreMesh,
+          coreBlocks: packedCore.coreBlocks,
+          coreBuckCutHeightsIn: packedCore.coreBuckCutHeightsIn,
+        }
+      : {}),
     pieces: shiftedPieces,
     footprints: shiftedFootprints,
     assembledBoundsIn: {
@@ -838,9 +1135,9 @@ export function evaluateDisassemblyAtScale(
     },
   };
 
-  // Analyze the Core inside the primary log (already in the exact stock frame!).
-  const coreHeightIn = Math.max(disassembly.coreMesh.bounds.height, 0.1);
-  const { analysis: coreAnalysis } = analyzeSingleLogBlockout(disassembly.coreMesh, {
+  // Analyze the Core (or stacked multi-block Core layout!) inside the primary log (already in the exact stock frame!).
+  const coreHeightIn = Math.max(analysisCoreMesh.bounds.height, 0.1);
+  const { analysis: coreAnalysis } = analyzeSingleLogBlockout(analysisCoreMesh, {
     log: options.primaryLog,
     firstCutPair: options.firstCutPair,
     kerfIn: options.kerfIn,
@@ -1020,8 +1317,17 @@ export function solveMaxDisassemblyScale(
     },
   );
 
+  // Pack disconnected core blocks at unit scale too so the upper-bound solver maximizes
+  // the stacked center-slab layout (using ~100% of the log height instead of freezing side-by-side pose!).
+  const unitPackedCore = packDisconnectedCoreBlocks(
+    unitDis.coreMesh,
+    options.kerfIn / Math.max(options.primaryLog.heightIn, 1),
+    options.primaryLog,
+  );
+  const unitCoreForFit = unitPackedCore.coreBlocks.length >= 2 ? unitPackedCore.packedCoreMesh : unitDis.coreMesh;
+
   // Use core's max scale inside the primary log as upper bound for full-log sizing or binary search.
-  const coreFit = analyzeSingleLogBlockout(unitDis.coreMesh, {
+  const coreFit = analyzeSingleLogBlockout(unitCoreForFit, {
     log: options.primaryLog,
     firstCutPair: options.firstCutPair,
     kerfIn: options.kerfIn,
@@ -1031,9 +1337,19 @@ export function solveMaxDisassemblyScale(
     lockedTargetHeightIn: null,
   });
 
+  // Account for real physical bucking-cut kerf gap when stacking 2+ core blocks so topTrial clears the ceiling cleanly!
+  const stackKerfAllowance =
+    unitPackedCore.coreBlocks.length >= 2
+      ? (unitPackedCore.coreBlocks.length - 1) * Math.max(0.5, options.kerfIn + 0.35)
+      : 0;
+  const heightDiscount =
+    stackKerfAllowance > 0
+      ? Math.max(0.85, (options.primaryLog.heightIn - stackKerfAllowance) / options.primaryLog.heightIn)
+      : 1;
+
   // Note: coreUnitHeight can be smaller than full sculpture height (e.g. tentacles reach ABOVE core head!),
   // so `coreFit.analysis.scaleInPerUnit` is ALREADY the exact sculpture scale where Core hits the log ceiling/radius!
-  const hiScale = Math.max(8, coreFit.analysis.scaleInPerUnit);
+  const hiScale = Math.max(8, coreFit.analysis.scaleInPerUnit * heightDiscount);
   const loScale = Math.max(6, hiScale * 0.35);
 
   // Full-log shop workflow (`allowSpareSlabs: true`): ALWAYS fill 100% of the main log with the Core,
